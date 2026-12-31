@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Dahua TV</string>
+    <string name="settings_title">Configuración Local del DVR</string>
+    <string name="settings_subtitle">Conexión 100% local (LAN) • Tus datos se guardan cifrados en este TV Box</string>
+
+    <string name="label_ip">IP local del DVR</string>
+    <string name="hint_ip">Ej: 192.168.1.108</string>
+    <string name="label_rtsp_port">Puerto RTSP</string>
+    <string name="label_http_port">Puerto HTTP (nombres)</string>
+    <string name="label_username">Usuario</string>
+    <string name="label_password">Contraseña</string>
+    <string name="hint_password">Ingresá tu contraseña del DVR</string>
+    <string name="btn_show_password">Ver</string>
+    <string name="btn_hide_password">Ocultar</string>
+
+    <string name="label_channels">Canales del DVR</string>
+    <string name="label_default_grid">Vista al abrir</string>
+    <string name="label_audio_fullscreen">Audio al ver 1 cámara en pantalla completa</string>
+    <string name="label_main_stream_fullscreen">Usar calidad HD (Main-stream) al ver 1 cámara</string>
+    <string name="label_use_tcp">Usar RTSP por TCP (recomendado en Wi-Fi)</string>
+
+    <string name="btn_test_connection">Probar conexión</string>
+    <string name="btn_save_connect">Guardar y Ver Cámaras</string>
+    <string name="btn_cancel">Cancelar</string>
+
+    <string name="hud_1_cam">1 Cám</string>
+    <string name="hud_4_cam">4 Cám</string>
+    <string name="hud_8_cam">8 Cám</string>
+    <string name="hud_16_cam">16 Cám</string>
+    <string name="hud_prev_page">◀ Pág</string>
+    <string name="hud_next_page">Pág ▶</string>
+    <string name="hud_reconnect">↻ Reconectar</string>
+    <string name="hud_settings">⚙ Ajustes</string>
+    <string name="hud_exit">✕ Salir</string>
+    <string name="hud_quality_hd">HD</string>
+    <string name="hud_quality_sd">SD</string>
+    <string name="hud_audio_on">🔊 Audio</string>
+    <string name="hud_audio_off">🔇 Silencio</string>
+
+    <string name="status_connecting">Conectando…</string>
+    <string name="status_no_signal">Sin señal • Reintentando…</string>
+    <string name="status_inactive_channel">Canal sin configurar</string>
+</resources>

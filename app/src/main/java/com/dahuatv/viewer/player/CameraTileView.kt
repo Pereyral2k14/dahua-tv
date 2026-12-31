@@ -1,0 +1,322 @@
+package com.dahuatv.viewer.player
+
+import android.content.Context
+import android.graphics.drawable.GradientDrawable
+import android.net.Uri
+import android.util.AttributeSet
+import android.view.KeyEvent
+import android.view.LayoutInflater
+import android.view.View
+import android.widget.FrameLayout
+import androidx.core.content.ContextCompat
+import com.dahuatv.viewer.R
+import com.dahuatv.viewer.data.DvrConfig
+import com.dahuatv.viewer.databinding.ViewCameraTileBinding
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import org.videolan.libvlc.Media
+import org.videolan.libvlc.MediaPlayer
+
+class CameraTileView @JvmOverloads constructor(
+    context: Context,
+    attrs: AttributeSet? = null,
+    defStyleAttr: Int = 0
+) : FrameLayout(context, attrs, defStyleAttr) {
+
+    private val binding: ViewCameraTileBinding =
+        ViewCameraTileBinding.inflate(LayoutInflater.from(context), this, true)
+
+    private var tileScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var startJob: Job? = null
+    private var retryJob: Job? = null
+    private var watchdogJob: Job? = null
+
+    private var mediaPlayer: MediaPlayer? = null
+    private var currentConfig: DvrConfig? = null
+    private var currentMainStream: Boolean = false
+    private var currentAudioEnabled: Boolean = false
+    private var retryAttempt: Int = 0
+    private var isPlayingVideo: Boolean = false
+
+    var channel: Int = 1
+        private set
+
+    val focusTarget: View
+        get() = binding.tileRoot
+
+    init {
+        isFocusable = false
+        isClickable = false
+
+        binding.textureView.addOnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
+            val w = right - left
+            val h = bottom - top
+            if (w > 0 && h > 0 && (w != (oldRight - oldLeft) || h != (oldBottom - oldTop))) {
+                updateVoutWindowSize(w, h)
+            }
+        }
+    }
+
+    fun setOnTileClickListener(listener: (Int) -> Unit) {
+        binding.tileRoot.setOnClickListener { listener(channel) }
+    }
+
+    fun setOnTileKeyListener(listener: (View, Int, KeyEvent) -> Boolean) {
+        binding.tileRoot.setOnKeyListener { view, keyCode, event ->
+            listener(view, keyCode, event)
+        }
+    }
+
+    fun requestTileFocus(): Boolean = binding.tileRoot.requestFocus()
+
+    fun updateLabel(channelNumber: Int, title: String?, mainStream: Boolean) {
+        channel = channelNumber
+        val label = if (!title.isNullOrBlank()) {
+            "CH $channelNumber • $title"
+        } else {
+            "CH $channelNumber"
+        }
+        binding.tvChannelLabel.text = label
+        binding.tvStreamBadge.text = if (mainStream) "HD" else "SD"
+    }
+
+    fun showInactive(channelNumber: Int) {
+        stopAndRelease(keepUi = true)
+        channel = channelNumber
+        binding.tvChannelLabel.text = "CH $channelNumber"
+        binding.tvStreamBadge.visibility = View.GONE
+        binding.progressBar.visibility = View.GONE
+        binding.tvStatusMessage.text = context.getString(R.string.status_inactive_channel)
+        binding.statusOverlay.visibility = View.VISIBLE
+        setStatusDotColor(R.color.text_muted)
+    }
+
+    fun startStream(
+        config: DvrConfig,
+        channelNumber: Int,
+        title: String?,
+        mainStream: Boolean,
+        audioEnabled: Boolean,
+        startDelayMs: Long = 0L
+    ) {
+        stopAndRelease(keepUi = true)
+        ensureScope()
+
+        channel = channelNumber
+        currentConfig = config
+        currentMainStream = mainStream
+        currentAudioEnabled = audioEnabled
+        retryAttempt = 0
+        isPlayingVideo = false
+
+        binding.tvStreamBadge.visibility = View.VISIBLE
+        updateLabel(channelNumber, title, mainStream)
+        showConnectingState(context.getString(R.string.status_connecting))
+
+        startJob = tileScope.launch {
+            if (startDelayMs > 0L) {
+                delay(startDelayMs)
+            }
+            if (!isActive) return@launch
+            launchPlayer(config, channelNumber, mainStream, audioEnabled)
+        }
+    }
+
+    fun setAudioMuted(muted: Boolean) {
+        runCatching {
+            mediaPlayer?.volume = if (muted) 0 else 100
+        }
+    }
+
+    fun reconnectNow() {
+        val cfg = currentConfig ?: return
+        retryAttempt = 0
+        startStream(
+            config = cfg,
+            channelNumber = channel,
+            title = binding.tvChannelLabel.text?.toString()?.substringAfter("• ", "")?.ifBlank { null },
+            mainStream = currentMainStream,
+            audioEnabled = currentAudioEnabled,
+            startDelayMs = 0L
+        )
+    }
+
+    private fun launchPlayer(
+        config: DvrConfig,
+        channelNumber: Int,
+        mainStream: Boolean,
+        audioEnabled: Boolean
+    ) {
+        releaseMediaPlayerAsync(mediaPlayer)
+        mediaPlayer = null
+        isPlayingVideo = false
+
+        val libVlc = VlcEngine.get(context)
+        val player = MediaPlayer(libVlc)
+        mediaPlayer = player
+
+        val vout = player.vlcVout
+        vout.setVideoView(binding.textureView)
+        if (binding.textureView.width > 0 && binding.textureView.height > 0) {
+            vout.setWindowSize(binding.textureView.width, binding.textureView.height)
+        }
+        vout.attachViews()
+
+        player.setEventListener { event ->
+            if (mediaPlayer !== player) return@setEventListener
+            when (event.type) {
+                MediaPlayer.Event.Opening,
+                MediaPlayer.Event.Buffering -> {
+                    if (!isPlayingVideo) {
+                        post { showConnectingState(context.getString(R.string.status_connecting)) }
+                    }
+                }
+                MediaPlayer.Event.Playing -> {
+                    isPlayingVideo = true
+                    retryAttempt = 0
+                    watchdogJob?.cancel()
+                    post {
+                        binding.statusOverlay.visibility = View.GONE
+                        setStatusDotColor(R.color.status_online)
+                        updateVoutWindowSize(binding.textureView.width, binding.textureView.height)
+                        runCatching {
+                            player.volume = if (currentAudioEnabled) 100 else 0
+                        }
+                    }
+                }
+                MediaPlayer.Event.EncounteredError,
+                MediaPlayer.Event.EndReached -> {
+                    isPlayingVideo = false
+                    watchdogJob?.cancel()
+                    post { scheduleReconnect() }
+                }
+            }
+        }
+
+        val url = config.buildRtspUrl(channel = channelNumber, mainStream = mainStream)
+        val media = Media(libVlc, Uri.parse(url)).apply {
+            // Prefer MediaCodec HW decoding with automatic SW fallback when >4-6 streams run on TV boxes
+            setHWDecoderEnabled(true, false)
+            if (config.useTcp) {
+                addOption(":rtsp-tcp")
+            }
+            addOption(":network-caching=${if (mainStream) 450 else 350}")
+            addOption(":live-caching=300")
+            addOption(":clock-jitter=0")
+            addOption(":clock-synchro=0")
+            if (!audioEnabled) {
+                addOption(":no-audio")
+            }
+        }
+
+        player.media = media
+        media.release()
+        player.play()
+
+        // Watchdog: if stream stalls in Connecting > 14s, automatically retry
+        watchdogJob?.cancel()
+        watchdogJob = tileScope.launch {
+            delay(14_000L)
+            if (isActive && !isPlayingVideo && mediaPlayer === player) {
+                scheduleReconnect()
+            }
+        }
+    }
+
+    private fun scheduleReconnect() {
+        val cfg = currentConfig ?: return
+        retryAttempt++
+        val delaySeconds = when {
+            retryAttempt <= 1 -> 4
+            retryAttempt == 2 -> 6
+            retryAttempt == 3 -> 10
+            else -> 15
+        }
+
+        binding.progressBar.visibility = View.GONE
+        binding.tvStatusMessage.text = "Sin señal • Reintento en ${delaySeconds}s"
+        binding.statusOverlay.visibility = View.VISIBLE
+        setStatusDotColor(R.color.status_error)
+
+        retryJob?.cancel()
+        retryJob = tileScope.launch {
+            delay(delaySeconds * 1000L)
+            if (!isActive) return@launch
+            showConnectingState(context.getString(R.string.status_connecting))
+            launchPlayer(cfg, channel, currentMainStream, currentAudioEnabled)
+        }
+    }
+
+    private fun showConnectingState(message: String) {
+        binding.progressBar.visibility = View.VISIBLE
+        binding.tvStatusMessage.text = message
+        binding.statusOverlay.visibility = View.VISIBLE
+        setStatusDotColor(R.color.status_connecting)
+    }
+
+    private fun setStatusDotColor(colorRes: Int) {
+        val bg = binding.statusDot.background?.mutate() as? GradientDrawable
+        bg?.setColor(ContextCompat.getColor(context, colorRes))
+    }
+
+    private fun updateVoutWindowSize(width: Int, height: Int) {
+        val player = mediaPlayer ?: return
+        if (width <= 0 || height <= 0) return
+        runCatching {
+            if (player.vlcVout.areViewsAttached()) {
+                player.vlcVout.setWindowSize(width, height)
+                player.scale = 0f
+            }
+        }
+    }
+
+    fun stopAndRelease(keepUi: Boolean = false) {
+        startJob?.cancel()
+        retryJob?.cancel()
+        watchdogJob?.cancel()
+        startJob = null
+        retryJob = null
+        watchdogJob = null
+        isPlayingVideo = false
+
+        val playerToRelease = mediaPlayer
+        mediaPlayer = null
+        releaseMediaPlayerAsync(playerToRelease)
+
+        if (!keepUi) {
+            currentConfig = null
+        }
+    }
+
+    private fun releaseMediaPlayerAsync(player: MediaPlayer?) {
+        if (player == null) return
+        runCatching {
+            player.setEventListener(null)
+            if (player.vlcVout.areViewsAttached()) {
+                player.vlcVout.detachViews()
+            }
+        }
+        CoroutineScope(Dispatchers.IO).launch {
+            runCatching { player.stop() }
+            runCatching { player.release() }
+        }
+    }
+
+    private fun ensureScope() {
+        if (!tileScope.isActive) {
+            tileScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        }
+    }
+
+    override fun onDetachedFromWindow() {
+        super.onDetachedFromWindow()
+        stopAndRelease()
+        tileScope.cancel()
+    }
+}

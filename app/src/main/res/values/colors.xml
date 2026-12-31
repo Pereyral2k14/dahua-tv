@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="bg_canvas">#070A0F</color>
+    <color name="bg_tile">#0E131D</color>
+    <color name="bg_surface">#141B29</color>
+    <color name="bg_surface_alt">#1B2436</color>
+    <color name="bg_hud">#E60B101A</color>
+    <color name="bg_badge">#B8070A0F</color>
+
+    <color name="accent_cyan">#00D4FF</color>
+    <color name="accent_cyan_dark">#0099CC</color>
+    <color name="accent_cyan_soft">#2600D4FF</color>
+
+    <color name="border_subtle">#232E42</color>
+    <color name="border_input">#33425E</color>
+
+    <color name="text_primary">#F3F7FF</color>
+    <color name="text_secondary">#9FB0CC</color>
+    <color name="text_muted">#6D7E9B</color>
+
+    <color name="status_online">#22C55E</color>
+    <color name="status_connecting">#F59E0B</color>
+    <color name="status_error">#EF4444</color>
+</resources>

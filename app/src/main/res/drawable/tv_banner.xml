@@ -1,0 +1,73 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="320dp"
+    android:height="180dp"
+    android:viewportWidth="320"
+    android:viewportHeight="180">
+
+    <!-- Deep navy TV banner background -->
+    <path
+        android:fillColor="#0B111E"
+        android:pathData="M0,0h320v180h-320z" />
+
+    <!-- Diagonal subtle accent panel -->
+    <path
+        android:fillColor="#131E33"
+        android:pathData="M180,0 L320,0 L320,180 L130,180 Z" />
+
+    <!-- Cyan top accent bar -->
+    <path
+        android:fillColor="#00D4FF"
+        android:pathData="M0,0h320v5h-320z" />
+
+    <!-- Camera emblem circle -->
+    <path
+        android:fillColor="#0E1729"
+        android:pathData="M78,44 A46,46 0 1,1 77.99,44 Z"
+        android:strokeWidth="3.5"
+        android:strokeColor="#00D4FF" />
+
+    <!-- Camera body -->
+    <path
+        android:fillColor="#F3F7FF"
+        android:pathData="M52,75 L88,75 C90.8,75 93,77.2 93,80 L93,102 C93,104.8 90.8,107 88,107 L52,107 C49.2,107 47,104.8 47,102 L47,80 C47,77.2 49.2,75 52,75 Z" />
+
+    <!-- Camera lens cone -->
+    <path
+        android:fillColor="#00D4FF"
+        android:pathData="M93,84 L109,75 L109,107 L93,98 Z" />
+
+    <!-- Recording dot -->
+    <path
+        android:fillColor="#22C55E"
+        android:pathData="M56,82 A3.5,3.5 0 1,1 55.99,82 Z" />
+
+    <!-- 2x2 grid icon on right side representing multi-camera view -->
+    <path
+        android:fillColor="#00D4FF"
+        android:pathData="M152,58h56v32h-56z"
+        android:fillAlpha="0.22" />
+    <path
+        android:fillColor="#00D4FF"
+        android:pathData="M216,58h56v32h-56z"
+        android:fillAlpha="0.22" />
+    <path
+        android:fillColor="#00D4FF"
+        android:pathData="M152,98h56v32h-56z"
+        android:fillAlpha="0.22" />
+    <path
+        android:fillColor="#00D4FF"
+        android:pathData="M216,98h56v32h-56z"
+        android:fillAlpha="0.22" />
+
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M152,58h56v32h-56z M216,58h56v32h-56z M152,98h56v32h-56z M216,98h56v32h-56z"
+        android:strokeWidth="2.5"
+        android:strokeColor="#00D4FF" />
+
+    <!-- Bottom live bar indicator -->
+    <path
+        android:fillColor="#22C55E"
+        android:pathData="M152,142h120v4h-120z" />
+</vector>
