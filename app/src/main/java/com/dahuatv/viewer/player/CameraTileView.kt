@@ -41,6 +41,7 @@ class CameraTileView @JvmOverloads constructor(
     private var currentConfig: DvrConfig? = null
     private var currentMainStream: Boolean = false
     private var currentAudioEnabled: Boolean = false
+    private var currentFillScreen: Boolean = true
     private var retryAttempt: Int = 0
     private var isPlayingVideo: Boolean = false
 
@@ -58,7 +59,7 @@ class CameraTileView @JvmOverloads constructor(
             val w = right - left
             val h = bottom - top
             if (w > 0 && h > 0 && (w != (oldRight - oldLeft) || h != (oldBottom - oldTop))) {
-                updateVoutWindowSize(w, h)
+                applyVideoScaling(w, h)
             }
         }
     }
@@ -103,6 +104,7 @@ class CameraTileView @JvmOverloads constructor(
         title: String?,
         mainStream: Boolean,
         audioEnabled: Boolean,
+        fillScreen: Boolean,
         startDelayMs: Long = 0L
     ) {
         stopAndRelease(keepUi = true)
@@ -112,6 +114,7 @@ class CameraTileView @JvmOverloads constructor(
         currentConfig = config
         currentMainStream = mainStream
         currentAudioEnabled = audioEnabled
+        currentFillScreen = fillScreen
         retryAttempt = 0
         isPlayingVideo = false
 
@@ -126,6 +129,15 @@ class CameraTileView @JvmOverloads constructor(
             if (!isActive) return@launch
             launchPlayer(config, channelNumber, mainStream, audioEnabled)
         }
+    }
+
+    /**
+     * Switches between Full 16:9 Fill (fixes Dahua anamorphic 4:3 sub-stream) and Original aspect ratio
+     * immediately without disconnecting or restarting the stream.
+     */
+    fun setFillScreen(fill: Boolean) {
+        currentFillScreen = fill
+        applyVideoScaling(binding.textureView.width, binding.textureView.height)
     }
 
     fun setAudioMuted(muted: Boolean) {
@@ -143,6 +155,7 @@ class CameraTileView @JvmOverloads constructor(
             title = binding.tvChannelLabel.text?.toString()?.substringAfter("• ", "")?.ifBlank { null },
             mainStream = currentMainStream,
             audioEnabled = currentAudioEnabled,
+            fillScreen = currentFillScreen,
             startDelayMs = 0L
         )
     }
@@ -177,6 +190,11 @@ class CameraTileView @JvmOverloads constructor(
                         post { showConnectingState(context.getString(R.string.status_connecting)) }
                     }
                 }
+                MediaPlayer.Event.Vout -> {
+                    post {
+                        applyVideoScaling(binding.textureView.width, binding.textureView.height)
+                    }
+                }
                 MediaPlayer.Event.Playing -> {
                     isPlayingVideo = true
                     retryAttempt = 0
@@ -184,7 +202,7 @@ class CameraTileView @JvmOverloads constructor(
                     post {
                         binding.statusOverlay.visibility = View.GONE
                         setStatusDotColor(R.color.status_online)
-                        updateVoutWindowSize(binding.textureView.width, binding.textureView.height)
+                        applyVideoScaling(binding.textureView.width, binding.textureView.height)
                         runCatching {
                             player.volume = if (currentAudioEnabled) 100 else 0
                         }
@@ -265,14 +283,16 @@ class CameraTileView @JvmOverloads constructor(
         bg?.setColor(ContextCompat.getColor(context, colorRes))
     }
 
-    private fun updateVoutWindowSize(width: Int, height: Int) {
+    private fun applyVideoScaling(width: Int, height: Int) {
         val player = mediaPlayer ?: return
         if (width <= 0 || height <= 0) return
         runCatching {
             if (player.vlcVout.areViewsAttached()) {
                 player.vlcVout.setWindowSize(width, height)
-                player.scale = 0f
             }
+            // In fill mode, match the exact tile aspect ratio (eliminates black bars on Dahua 704x480/576 sub-streams)
+            player.aspectRatio = if (currentFillScreen) "$width:$height" else null
+            player.scale = 0f
         }
     }
 

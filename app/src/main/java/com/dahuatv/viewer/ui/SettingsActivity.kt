@@ -6,12 +6,15 @@ import android.view.View
 import android.widget.Button
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import com.dahuatv.viewer.BuildConfig
 import com.dahuatv.viewer.R
 import com.dahuatv.viewer.data.ConfigRepository
 import com.dahuatv.viewer.data.DvrConfig
+import com.dahuatv.viewer.data.StreamQualityMode
 import com.dahuatv.viewer.databinding.ActivitySettingsBinding
 import com.dahuatv.viewer.network.ConnectionTestResult
 import com.dahuatv.viewer.network.DahuaLanClient
+import com.dahuatv.viewer.update.AppUpdater
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -26,9 +29,12 @@ class SettingsActivity : AppCompatActivity() {
 
     private val uiScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var testJob: Job? = null
+    private var updateJob: Job? = null
 
     private var selectedChannels: Int = 8
     private var selectedDefaultGrid: GridMode = GridMode.QUAD
+    private var selectedFillScreen: Boolean = true
+    private var selectedQualityMode: StreamQualityMode = StreamQualityMode.AUTO
     private var passwordVisible: Boolean = false
     private var isFirstSetup: Boolean = false
 
@@ -39,6 +45,8 @@ class SettingsActivity : AppCompatActivity() {
 
         repository = ConfigRepository(this)
         isFirstSetup = intent.getBooleanExtra(EXTRA_FIRST_SETUP, false)
+
+        binding.tvAppVersion.text = "v${BuildConfig.VERSION_NAME}"
 
         val currentConfig = repository.loadConfig()
         populateForm(currentConfig)
@@ -71,13 +79,17 @@ class SettingsActivity : AppCompatActivity() {
             else -> 16
         }
         selectedDefaultGrid = config.defaultGrid
+        selectedFillScreen = config.fillScreen
+        selectedQualityMode = config.qualityMode
 
         binding.cbAudioFullscreen.isChecked = config.audioInFullscreen
-        binding.cbMainStreamFullscreen.isChecked = config.mainStreamInFullscreen
         binding.cbUseTcp.isChecked = config.useTcp
+        binding.cbAutoUpdates.isChecked = config.autoCheckUpdates
 
         updateChannelSelectionUi()
         updateDefaultGridUi()
+        updateAspectSelectionUi()
+        updateQualitySelectionUi()
     }
 
     private fun setupListeners() {
@@ -103,6 +115,14 @@ class SettingsActivity : AppCompatActivity() {
         binding.btnDefault8.setOnClickListener { selectedDefaultGrid = GridMode.EIGHT; updateDefaultGridUi() }
         binding.btnDefault16.setOnClickListener { selectedDefaultGrid = GridMode.SIXTEEN; updateDefaultGridUi() }
 
+        binding.btnAspectFill.setOnClickListener { selectedFillScreen = true; updateAspectSelectionUi() }
+        binding.btnAspectOriginal.setOnClickListener { selectedFillScreen = false; updateAspectSelectionUi() }
+
+        binding.btnQualityAuto.setOnClickListener { selectedQualityMode = StreamQualityMode.AUTO; updateQualitySelectionUi() }
+        binding.btnQualityHd.setOnClickListener { selectedQualityMode = StreamQualityMode.HD; updateQualitySelectionUi() }
+        binding.btnQualitySd.setOnClickListener { selectedQualityMode = StreamQualityMode.SD; updateQualitySelectionUi() }
+
+        binding.btnCheckUpdate.setOnClickListener { runManualUpdateCheck() }
         binding.btnTestConnection.setOnClickListener { runConnectionTest() }
         binding.btnSaveConnect.setOnClickListener { saveAndReturn() }
         binding.btnCancel.setOnClickListener {
@@ -124,6 +144,17 @@ class SettingsActivity : AppCompatActivity() {
         setSelected(binding.btnDefault16, selectedDefaultGrid == GridMode.SIXTEEN)
     }
 
+    private fun updateAspectSelectionUi() {
+        setSelected(binding.btnAspectFill, selectedFillScreen)
+        setSelected(binding.btnAspectOriginal, !selectedFillScreen)
+    }
+
+    private fun updateQualitySelectionUi() {
+        setSelected(binding.btnQualityAuto, selectedQualityMode == StreamQualityMode.AUTO)
+        setSelected(binding.btnQualityHd, selectedQualityMode == StreamQualityMode.HD)
+        setSelected(binding.btnQualitySd, selectedQualityMode == StreamQualityMode.SD)
+    }
+
     private fun setSelected(button: Button, selected: Boolean) {
         button.isSelected = selected
     }
@@ -131,14 +162,14 @@ class SettingsActivity : AppCompatActivity() {
     private fun buildConfigFromForm(): DvrConfig? {
         val host = binding.etHost.text?.toString()?.trim().orEmpty()
         if (host.isBlank()) {
-            showTestMessage("Ingresá la IP local del DVR (ej: 192.168.1.108).", R.color.status_error)
+            showStatusMessage("Ingresá la IP local del DVR (ej: 192.168.1.108).", R.color.status_error)
             binding.etHost.requestFocus()
             return null
         }
 
         val username = binding.etUsername.text?.toString()?.trim().orEmpty()
         if (username.isBlank()) {
-            showTestMessage("Ingresá el usuario del DVR (normalmente admin).", R.color.status_error)
+            showStatusMessage("Ingresá el usuario del DVR (normalmente admin).", R.color.status_error)
             binding.etUsername.requestFocus()
             return null
         }
@@ -156,8 +187,10 @@ class SettingsActivity : AppCompatActivity() {
             totalChannels = selectedChannels,
             defaultGrid = selectedDefaultGrid,
             audioInFullscreen = binding.cbAudioFullscreen.isChecked,
-            mainStreamInFullscreen = binding.cbMainStreamFullscreen.isChecked,
-            useTcp = binding.cbUseTcp.isChecked
+            qualityMode = selectedQualityMode,
+            fillScreen = selectedFillScreen,
+            useTcp = binding.cbUseTcp.isChecked,
+            autoCheckUpdates = binding.cbAutoUpdates.isChecked
         )
     }
 
@@ -165,15 +198,36 @@ class SettingsActivity : AppCompatActivity() {
         val config = buildConfigFromForm() ?: return
         testJob?.cancel()
         binding.btnTestConnection.isEnabled = false
-        showTestMessage("Probando conexión RTSP con ${config.host}:${config.rtspPort}…", R.color.status_connecting)
+        showStatusMessage("Probando conexión RTSP con ${config.host}:${config.rtspPort}…", R.color.status_connecting)
 
         testJob = uiScope.launch {
             val result = DahuaLanClient.testRtspConnection(config)
             binding.btnTestConnection.isEnabled = true
             when (result) {
-                is ConnectionTestResult.Success -> showTestMessage("✓ ${result.message}", R.color.status_online)
-                is ConnectionTestResult.AuthError -> showTestMessage("✕ ${result.message}", R.color.status_error)
-                is ConnectionTestResult.NetworkError -> showTestMessage("✕ ${result.message}", R.color.status_error)
+                is ConnectionTestResult.Success -> showStatusMessage("✓ ${result.message}", R.color.status_online)
+                is ConnectionTestResult.AuthError -> showStatusMessage("✕ ${result.message}", R.color.status_error)
+                is ConnectionTestResult.NetworkError -> showStatusMessage("✕ ${result.message}", R.color.status_error)
+            }
+        }
+    }
+
+    private fun runManualUpdateCheck() {
+        updateJob?.cancel()
+        binding.btnCheckUpdate.isEnabled = false
+        showStatusMessage("Buscando actualizaciones en GitHub…", R.color.status_connecting)
+
+        updateJob = uiScope.launch {
+            val result = AppUpdater.checkForUpdate(BuildConfig.VERSION_NAME)
+            binding.btnCheckUpdate.isEnabled = true
+            result.onSuccess { info ->
+                if (info != null) {
+                    showStatusMessage("⬆ Nueva versión v${info.versionName} disponible.", R.color.accent_cyan)
+                    UpdateDialogHelper.showUpdateAvailableDialog(this@SettingsActivity, uiScope, info)
+                } else {
+                    showStatusMessage("✓ Ya tenés la última versión instalada (v${BuildConfig.VERSION_NAME}).", R.color.status_online)
+                }
+            }.onFailure {
+                showStatusMessage("✕ No se pudo verificar actualizaciones (verificá conexión a internet).", R.color.status_error)
             }
         }
     }
@@ -185,7 +239,7 @@ class SettingsActivity : AppCompatActivity() {
         finish()
     }
 
-    private fun showTestMessage(text: String, colorRes: Int) {
+    private fun showStatusMessage(text: String, colorRes: Int) {
         binding.tvTestStatus.visibility = View.VISIBLE
         binding.tvTestStatus.text = text
         binding.tvTestStatus.setTextColor(ContextCompat.getColor(this, colorRes))

@@ -5,6 +5,7 @@ import android.os.Bundle
 import android.view.KeyEvent
 import android.view.LayoutInflater
 import android.view.View
+import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.Button
 import android.widget.LinearLayout
@@ -12,13 +13,17 @@ import android.widget.TextView
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import com.dahuatv.viewer.BuildConfig
 import com.dahuatv.viewer.R
 import com.dahuatv.viewer.data.ConfigRepository
 import com.dahuatv.viewer.data.DvrConfig
+import com.dahuatv.viewer.data.StreamQualityMode
 import com.dahuatv.viewer.databinding.ActivityMainBinding
 import com.dahuatv.viewer.network.DahuaLanClient
 import com.dahuatv.viewer.player.CameraTileView
 import com.dahuatv.viewer.player.VlcEngine
+import com.dahuatv.viewer.update.AppUpdater
+import com.dahuatv.viewer.update.UpdateInfo
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -41,13 +46,15 @@ class MainActivity : AppCompatActivity() {
     private var clockJob: Job? = null
     private var hintJob: Job? = null
     private var titlesJob: Job? = null
+    private var updateCheckJob: Job? = null
 
     private var currentGridMode: GridMode = GridMode.QUAD
     private var previousGridMode: GridMode? = null
     private var currentPage: Int = 0
     private var currentSingleChannel: Int = 1
     private var fullscreenAudioOn: Boolean = true
-    private var fullscreenMainStream: Boolean = true
+    private var qualityMode: StreamQualityMode = StreamQualityMode.AUTO
+    private var fillScreen: Boolean = true
 
     private val activeTiles = mutableListOf<CameraTileView>()
     private var infoClockText: TextView? = null
@@ -56,6 +63,8 @@ class MainActivity : AppCompatActivity() {
     private var channelTitles: Map<Int, String> = emptyMap()
     private var launchedSettingsAutomatically = false
     private var justSavedSettings = false
+    private var checkedUpdatesThisSession = false
+    private var availableUpdate: UpdateInfo? = null
 
     private val settingsLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -71,7 +80,8 @@ class MainActivity : AppCompatActivity() {
             previousGridMode = null
             currentPage = 0
             fullscreenAudioOn = config.audioInFullscreen
-            fullscreenMainStream = config.mainStreamInFullscreen
+            qualityMode = config.qualityMode
+            fillScreen = config.fillScreen
             justSavedSettings = true
         }
     }
@@ -89,7 +99,8 @@ class MainActivity : AppCompatActivity() {
         currentSingleChannel = repository.loadLastChannel().coerceIn(1, config.totalChannels)
         lastFocusedChannel = currentSingleChannel
         fullscreenAudioOn = config.audioInFullscreen
-        fullscreenMainStream = config.mainStreamInFullscreen
+        qualityMode = config.qualityMode
+        fillScreen = config.fillScreen
 
         setupHudControls()
 
@@ -117,14 +128,18 @@ class MainActivity : AppCompatActivity() {
         }
         launchedSettingsAutomatically = false
         fullscreenAudioOn = config.audioInFullscreen
-        fullscreenMainStream = config.mainStreamInFullscreen
+        qualityMode = config.qualityMode
+        fillScreen = config.fillScreen
+
         loadChannelTitlesAsync()
         rebuildGridAndStartStreams()
+        scheduleAutoUpdateCheckIfEnabled()
+
         if (justSavedSettings) {
             justSavedSettings = false
             showFloatingHint("Conectado a ${config.host} • Atrás o Arriba: abrir menú", 4200L)
         } else {
-            showFloatingHint("OK: ampliar cámara • Menú / Atrás: cambiar vista 1 / 4 / 8 / 16", 4200L)
+            showFloatingHint("OK: ampliar cámara • Menú / Atrás: opciones", 3800L)
         }
     }
 
@@ -142,6 +157,22 @@ class MainActivity : AppCompatActivity() {
             VlcEngine.release()
         }
     }
+
+    private fun orderedHudButtons(): List<Button> = listOf(
+        binding.btnGrid1,
+        binding.btnGrid4,
+        binding.btnGrid8,
+        binding.btnGrid16,
+        binding.btnPrevPage,
+        binding.btnNextPage,
+        binding.btnAspect,
+        binding.btnQuality,
+        binding.btnAudio,
+        binding.btnUpdate,
+        binding.btnReconnect,
+        binding.btnSettings,
+        binding.btnExit
+    )
 
     private fun setupHudControls() {
         binding.btnGrid1.setOnClickListener {
@@ -174,17 +205,26 @@ class MainActivity : AppCompatActivity() {
             updateHudState()
         }
 
-        binding.btnQuality.setOnClickListener {
-            fullscreenMainStream = !fullscreenMainStream
-            repository.saveMainStreamInFullscreen(fullscreenMainStream)
+        // Instant aspect ratio switch (Full 16:9 vs Original) — saved permanently, zero stream restart!
+        binding.btnAspect.setOnClickListener {
+            fillScreen = !fillScreen
+            repository.saveFillScreen(fillScreen)
+            activeTiles.forEach { it.setFillScreen(fillScreen) }
             updateHudState()
-            if (currentGridMode == GridMode.SINGLE) {
-                rebuildGridAndStartStreams()
-                showFloatingHint(
-                    if (fullscreenMainStream) "Calidad HD (Main-stream)" else "Calidad SD (Sub-stream)",
-                    2200L
-                )
-            }
+            showFloatingHint(
+                if (fillScreen) "Formato: Pantalla completa (16:9) guardado"
+                else "Formato: Original del DVR guardado",
+                2600L
+            )
+        }
+
+        // Quick & persistent quality mode switch (Auto / HD / SD) — works in 1, 4, 8 and 16 views!
+        binding.btnQuality.setOnClickListener {
+            qualityMode = qualityMode.next()
+            repository.saveQualityMode(qualityMode)
+            updateHudState()
+            rebuildGridAndStartStreams()
+            showFloatingHint("Calidad guardada: ${qualityMode.description}", 2800L)
         }
 
         binding.btnAudio.setOnClickListener {
@@ -192,13 +232,18 @@ class MainActivity : AppCompatActivity() {
             repository.saveAudioInFullscreen(fullscreenAudioOn)
             updateHudState()
             if (currentGridMode == GridMode.SINGLE) {
-                // Rebuild single stream so :no-audio option is added/removed cleanly
                 rebuildGridAndStartStreams()
                 showFloatingHint(
                     if (fullscreenAudioOn) "Audio activado" else "Audio silenciado",
                     2000L
                 )
             }
+        }
+
+        binding.btnUpdate.setOnClickListener {
+            val update = availableUpdate ?: return@setOnClickListener
+            hideHud()
+            UpdateDialogHelper.showUpdateAvailableDialog(this, uiScope, update)
         }
 
         binding.btnReconnect.setOnClickListener {
@@ -217,12 +262,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         // Pressing DOWN on any HUD button returns cleanly to the camera grid
-        val hudButtons = listOf(
-            binding.btnGrid1, binding.btnGrid4, binding.btnGrid8, binding.btnGrid16,
-            binding.btnPrevPage, binding.btnNextPage, binding.btnQuality, binding.btnAudio,
-            binding.btnReconnect, binding.btnSettings, binding.btnExit
-        )
-        hudButtons.forEach { btn ->
+        orderedHudButtons().forEach { btn ->
             btn.setOnKeyListener { _, keyCode, event ->
                 if (event.action == KeyEvent.ACTION_DOWN && keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
                     hideHud()
@@ -230,6 +270,39 @@ class MainActivity : AppCompatActivity() {
                 } else {
                     false
                 }
+            }
+        }
+    }
+
+    /**
+     * Explicitly chains nextFocusLeftId / nextFocusRightId across all currently visible HUD buttons.
+     * Prevents Android TV FocusFinder from getting stuck at the spacer or jumping behind the HUD.
+     */
+    private fun wireHudFocusChain() {
+        val visible = orderedHudButtons().filter { it.visibility == View.VISIBLE }
+        if (visible.isEmpty()) return
+        for (i in visible.indices) {
+            val current = visible[i]
+            val prev = visible[(i - 1 + visible.size) % visible.size]
+            val next = visible[(i + 1) % visible.size]
+            current.nextFocusLeftId = prev.id
+            current.nextFocusRightId = next.id
+            current.nextFocusUpId = current.id
+        }
+    }
+
+    private fun scheduleAutoUpdateCheckIfEnabled() {
+        if (checkedUpdatesThisSession || !config.autoCheckUpdates) return
+        checkedUpdatesThisSession = true
+        updateCheckJob?.cancel()
+        updateCheckJob = uiScope.launch {
+            delay(3500L)
+            val result = AppUpdater.checkForUpdate(BuildConfig.VERSION_NAME)
+            val info = result.getOrNull() ?: return@launch
+            availableUpdate = info
+            updateHudState()
+            if (!isFinishing && !isDestroyed) {
+                UpdateDialogHelper.showUpdateAvailableDialog(this@MainActivity, uiScope, info)
             }
         }
     }
@@ -247,8 +320,8 @@ class MainActivity : AppCompatActivity() {
             val titles = DahuaLanClient.fetchChannelTitles(config)
             if (titles.isNotEmpty()) {
                 channelTitles = titles
+                val isMain = qualityMode.useMainStream(currentGridMode)
                 activeTiles.forEach { tile ->
-                    val isMain = currentGridMode == GridMode.SINGLE && fullscreenMainStream
                     tile.updateLabel(tile.channel, channelTitles[tile.channel], isMain)
                 }
             }
@@ -308,6 +381,7 @@ class MainActivity : AppCompatActivity() {
         val rows = mode.rows
         val cols = mode.columns
         val marginPx = (2 * resources.displayMetrics.density).toInt()
+        val useMain = qualityMode.useMainStream(mode)
 
         val channelsToDisplay: List<Int> = if (mode == GridMode.SINGLE) {
             listOf(currentSingleChannel.coerceIn(1, config.totalChannels))
@@ -426,7 +500,6 @@ class MainActivity : AppCompatActivity() {
                     activeTiles.add(tile)
 
                     if (channelNumber <= config.totalChannels) {
-                        val useMain = (mode == GridMode.SINGLE) && fullscreenMainStream
                         val enableAudio = (mode == GridMode.SINGLE) && fullscreenAudioOn
                         val staggerMs = streamStartIndex * 130L
                         streamStartIndex++
@@ -436,6 +509,7 @@ class MainActivity : AppCompatActivity() {
                             title = channelTitles[channelNumber],
                             mainStream = useMain,
                             audioEnabled = enableAudio,
+                            fillScreen = fillScreen,
                             startDelayMs = staggerMs
                         )
                     } else {
@@ -484,6 +558,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showHud() {
+        // Block background grid focus while HUD is open so D-Pad never leaks behind the menu
+        binding.gridContainer.descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
         updateHudState()
         binding.hudBar.visibility = View.VISIBLE
         val focusButton = when (currentGridMode) {
@@ -497,6 +573,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun hideHud() {
         binding.hudBar.visibility = View.GONE
+        binding.gridContainer.descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
         restoreFocusToGrid()
     }
 
@@ -512,20 +589,36 @@ class MainActivity : AppCompatActivity() {
 
         binding.btnPrevPage.visibility = if (showPaging) View.VISIBLE else View.GONE
         binding.btnNextPage.visibility = if (showPaging) View.VISIBLE else View.GONE
-        binding.btnPrevPage.text = if (isSingle) "◀ Cám" else getString(R.string.hud_prev_page)
-        binding.btnNextPage.text = if (isSingle) "Cám ▶" else getString(R.string.hud_next_page)
 
-        binding.btnQuality.visibility = if (isSingle) View.VISIBLE else View.GONE
-        binding.btnQuality.text = getString(
-            if (fullscreenMainStream) R.string.hud_quality_hd else R.string.hud_quality_sd
+        // Aspect ratio toggle (always visible)
+        binding.btnAspect.text = getString(
+            if (fillScreen) R.string.hud_aspect_fill else R.string.hud_aspect_original
         )
-        binding.btnQuality.isSelected = fullscreenMainStream
+        binding.btnAspect.isSelected = fillScreen
 
+        // Quality toggle (always visible so user can drop to SD on slow Wi-Fi or force HD in grids)
+        binding.btnQuality.text = when (qualityMode) {
+            StreamQualityMode.AUTO -> getString(R.string.hud_quality_auto)
+            StreamQualityMode.HD -> getString(R.string.hud_quality_hd)
+            StreamQualityMode.SD -> getString(R.string.hud_quality_sd)
+        }
+        binding.btnQuality.isSelected = qualityMode != StreamQualityMode.SD
+
+        // Audio toggle (fullscreen only)
         binding.btnAudio.visibility = if (isSingle) View.VISIBLE else View.GONE
         binding.btnAudio.text = getString(
             if (fullscreenAudioOn) R.string.hud_audio_on else R.string.hud_audio_off
         )
         binding.btnAudio.isSelected = fullscreenAudioOn
+
+        // Update badge if a newer GitHub release was detected
+        val upd = availableUpdate
+        if (upd != null) {
+            binding.btnUpdate.visibility = View.VISIBLE
+            binding.btnUpdate.text = "⬆ v${upd.versionName}"
+        } else {
+            binding.btnUpdate.visibility = View.GONE
+        }
 
         binding.tvHudSubtitle.text = if (isSingle) {
             val chName = channelTitles[currentSingleChannel]?.let { " • $it" }.orEmpty()
@@ -535,6 +628,8 @@ class MainActivity : AppCompatActivity() {
             val endCh = (startCh + currentGridMode.cameraCount - 1).coerceAtMost(config.totalChannels)
             "${config.host} • Canales $startCh–$endCh (Pág ${currentPage + 1}/$totalPages)"
         }
+
+        wireHudFocusChain()
     }
 
     private fun setBtnSelected(btn: Button, selected: Boolean) {

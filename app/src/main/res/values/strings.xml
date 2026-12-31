@@ -16,27 +16,33 @@
 
     <string name="label_channels">Canales del DVR</string>
     <string name="label_default_grid">Vista al abrir</string>
+    <string name="label_aspect_ratio">Formato de imagen</string>
+    <string name="label_quality_mode">Calidad de video</string>
     <string name="label_audio_fullscreen">Audio al ver 1 cámara en pantalla completa</string>
-    <string name="label_main_stream_fullscreen">Usar calidad HD (Main-stream) al ver 1 cámara</string>
     <string name="label_use_tcp">Usar RTSP por TCP (recomendado en Wi-Fi)</string>
+    <string name="label_auto_updates">Buscar actualizaciones automáticamente</string>
 
+    <string name="btn_check_update">Actualizaciones</string>
     <string name="btn_test_connection">Probar conexión</string>
     <string name="btn_save_connect">Guardar y Ver Cámaras</string>
     <string name="btn_cancel">Cancelar</string>
 
-    <string name="hud_1_cam">1 Cám</string>
-    <string name="hud_4_cam">4 Cám</string>
-    <string name="hud_8_cam">8 Cám</string>
-    <string name="hud_16_cam">16 Cám</string>
-    <string name="hud_prev_page">◀ Pág</string>
-    <string name="hud_next_page">Pág ▶</string>
-    <string name="hud_reconnect">↻ Reconectar</string>
-    <string name="hud_settings">⚙ Ajustes</string>
-    <string name="hud_exit">✕ Salir</string>
+    <string name="hud_1_cam">1</string>
+    <string name="hud_4_cam">4</string>
+    <string name="hud_8_cam">8</string>
+    <string name="hud_16_cam">16</string>
+    <string name="hud_prev_page">◀</string>
+    <string name="hud_next_page">▶</string>
+    <string name="hud_aspect_fill">⛶ Completo</string>
+    <string name="hud_aspect_original">⛶ Original</string>
+    <string name="hud_quality_auto">Auto</string>
     <string name="hud_quality_hd">HD</string>
     <string name="hud_quality_sd">SD</string>
-    <string name="hud_audio_on">🔊 Audio</string>
-    <string name="hud_audio_off">🔇 Silencio</string>
+    <string name="hud_audio_on">🔊</string>
+    <string name="hud_audio_off">🔇</string>
+    <string name="hud_reconnect">↻</string>
+    <string name="hud_settings">⚙ Ajustes</string>
+    <string name="hud_exit">✕ Salir</string>
 
     <string name="status_connecting">Conectando…</string>
     <string name="status_no_signal">Sin señal • Reintentando…</string>

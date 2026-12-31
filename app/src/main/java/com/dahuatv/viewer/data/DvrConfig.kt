@@ -12,8 +12,10 @@ data class DvrConfig(
     val totalChannels: Int = 8,
     val defaultGrid: GridMode = GridMode.QUAD,
     val audioInFullscreen: Boolean = true,
-    val mainStreamInFullscreen: Boolean = true,
-    val useTcp: Boolean = true
+    val qualityMode: StreamQualityMode = StreamQualityMode.AUTO,
+    val fillScreen: Boolean = true,
+    val useTcp: Boolean = true,
+    val autoCheckUpdates: Boolean = true
 ) {
     val isConfigured: Boolean
         get() = host.isNotBlank() && username.isNotBlank()

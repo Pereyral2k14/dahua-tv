@@ -31,6 +31,14 @@ class ConfigRepository(context: Context) {
     fun loadConfig(): DvrConfig {
         val gridName = prefs.getString(KEY_LAST_GRID, GridMode.QUAD.name) ?: GridMode.QUAD.name
         val gridMode = GridMode.fromName(gridName)
+
+        val qualityMode = if (prefs.contains(KEY_QUALITY_MODE)) {
+            StreamQualityMode.fromName(prefs.getString(KEY_QUALITY_MODE, StreamQualityMode.AUTO.name))
+        } else {
+            val legacyMainFs = prefs.getBoolean(KEY_MAIN_FULLSCREEN, true)
+            if (legacyMainFs) StreamQualityMode.AUTO else StreamQualityMode.SD
+        }
+
         return DvrConfig(
             host = prefs.getString(KEY_HOST, "")?.trim().orEmpty(),
             rtspPort = prefs.getInt(KEY_RTSP_PORT, 554).coerceIn(1, 65535),
@@ -40,8 +48,10 @@ class ConfigRepository(context: Context) {
             totalChannels = prefs.getInt(KEY_TOTAL_CHANNELS, 8).coerceIn(1, 16),
             defaultGrid = gridMode,
             audioInFullscreen = prefs.getBoolean(KEY_AUDIO_FULLSCREEN, true),
-            mainStreamInFullscreen = prefs.getBoolean(KEY_MAIN_FULLSCREEN, true),
-            useTcp = prefs.getBoolean(KEY_USE_TCP, true)
+            qualityMode = qualityMode,
+            fillScreen = prefs.getBoolean(KEY_FILL_SCREEN, true),
+            useTcp = prefs.getBoolean(KEY_USE_TCP, true),
+            autoCheckUpdates = prefs.getBoolean(KEY_AUTO_CHECK_UPDATES, true)
         )
     }
 
@@ -55,8 +65,10 @@ class ConfigRepository(context: Context) {
             .putInt(KEY_TOTAL_CHANNELS, config.totalChannels)
             .putString(KEY_LAST_GRID, config.defaultGrid.name)
             .putBoolean(KEY_AUDIO_FULLSCREEN, config.audioInFullscreen)
-            .putBoolean(KEY_MAIN_FULLSCREEN, config.mainStreamInFullscreen)
+            .putString(KEY_QUALITY_MODE, config.qualityMode.name)
+            .putBoolean(KEY_FILL_SCREEN, config.fillScreen)
             .putBoolean(KEY_USE_TCP, config.useTcp)
+            .putBoolean(KEY_AUTO_CHECK_UPDATES, config.autoCheckUpdates)
             .apply()
     }
 
@@ -74,8 +86,12 @@ class ConfigRepository(context: Context) {
         prefs.edit().putBoolean(KEY_AUDIO_FULLSCREEN, enabled).apply()
     }
 
-    fun saveMainStreamInFullscreen(enabled: Boolean) {
-        prefs.edit().putBoolean(KEY_MAIN_FULLSCREEN, enabled).apply()
+    fun saveQualityMode(mode: StreamQualityMode) {
+        prefs.edit().putString(KEY_QUALITY_MODE, mode.name).apply()
+    }
+
+    fun saveFillScreen(fill: Boolean) {
+        prefs.edit().putBoolean(KEY_FILL_SCREEN, fill).apply()
     }
 
     companion object {
@@ -91,6 +107,9 @@ class ConfigRepository(context: Context) {
         private const val KEY_LAST_CHANNEL = "last_channel"
         private const val KEY_AUDIO_FULLSCREEN = "audio_fullscreen"
         private const val KEY_MAIN_FULLSCREEN = "main_fullscreen"
+        private const val KEY_QUALITY_MODE = "quality_mode"
+        private const val KEY_FILL_SCREEN = "fill_screen"
         private const val KEY_USE_TCP = "use_tcp"
+        private const val KEY_AUTO_CHECK_UPDATES = "auto_check_updates"
     }
 }
