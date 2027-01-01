@@ -79,13 +79,13 @@
                 android:id="@+id/btnSource"
                 android:layout_width="wrap_content"
                 android:layout_height="38dp"
-                android:layout_marginEnd="8dp"
+                android:layout_marginEnd="6dp"
                 android:background="@drawable/bg_hud_button"
                 android:ellipsize="end"
-                android:maxWidth="154dp"
-                android:minWidth="86dp"
-                android:paddingStart="10dp"
-                android:paddingEnd="10dp"
+                android:maxWidth="136dp"
+                android:minWidth="74dp"
+                android:paddingStart="8dp"
+                android:paddingEnd="8dp"
                 android:singleLine="true"
                 android:text="📺 DVR 1 ▾"
                 android:textAllCaps="false"
@@ -93,20 +93,20 @@
                 android:textSize="12sp"
                 android:textStyle="bold" />
 
-            <!-- Edit current Custom View (shown only when viewing a Custom View) -->
+            <!-- Edit current Custom View (compact icon shown only when viewing a Custom View) -->
             <Button
                 android:id="@+id/btnEditCustomView"
                 android:layout_width="wrap_content"
                 android:layout_height="38dp"
-                android:layout_marginEnd="8dp"
+                android:layout_marginEnd="6dp"
                 android:background="@drawable/bg_hud_button"
-                android:minWidth="74dp"
-                android:paddingStart="10dp"
-                android:paddingEnd="10dp"
-                android:text="✎ Editar"
+                android:minWidth="36dp"
+                android:paddingStart="8dp"
+                android:paddingEnd="8dp"
+                android:text="✎"
                 android:textAllCaps="false"
                 android:textColor="@color/hud_button_text"
-                android:textSize="12sp"
+                android:textSize="14sp"
                 android:visibility="gone" />
 
             <!-- Layout buttons: 1, 4, 8, 16 (shown when viewing a DVR) -->
@@ -208,7 +208,7 @@
                 android:layout_height="38dp"
                 android:layout_marginEnd="4dp"
                 android:background="@drawable/bg_hud_button"
-                android:minWidth="78dp"
+                android:minWidth="68dp"
                 android:paddingStart="8dp"
                 android:paddingEnd="8dp"
                 android:text="@string/hud_aspect_fill"

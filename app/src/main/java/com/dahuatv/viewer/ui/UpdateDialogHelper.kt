@@ -19,7 +19,8 @@ object UpdateDialogHelper {
     fun showUpdateAvailableDialog(
         activity: Activity,
         scope: CoroutineScope,
-        info: UpdateInfo
+        info: UpdateInfo,
+        onDismissLater: (() -> Unit)? = null
     ) {
         if (activity.isFinishing || activity.isDestroyed) return
 
@@ -43,7 +44,12 @@ object UpdateDialogHelper {
             .setPositiveButton("Actualizar ahora") { _, _ ->
                 startDownloadAndInstall(activity, scope, info)
             }
-            .setNegativeButton("Más tarde", null)
+            .setNegativeButton("Más tarde") { _, _ ->
+                onDismissLater?.invoke()
+            }
+            .setOnCancelListener {
+                onDismissLater?.invoke()
+            }
             .create()
 
         dialog.show()

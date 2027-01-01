@@ -2,6 +2,7 @@ package com.dahuatv.viewer.ui
 
 import android.content.Intent
 import android.os.Bundle
+import android.os.SystemClock
 import android.view.KeyEvent
 import android.view.LayoutInflater
 import android.view.View
@@ -53,7 +54,7 @@ class MainActivity : AppCompatActivity() {
     private var clockJob: Job? = null
     private var hintJob: Job? = null
     private var titlesJob: Job? = null
-    private var updateCheckJob: Job? = null
+    private var updateMonitorJob: Job? = null
 
     private var activeSourceType: ActiveSourceType = ActiveSourceType.DVR
     private var activeSourceId: String = ""
@@ -64,7 +65,8 @@ class MainActivity : AppCompatActivity() {
     private var currentPage: Int = 0
     private var currentSingleChannel: Int = 1
 
-    // Fullscreen zoom state when clicking OK on a camera inside a Custom View
+    // Display override & fullscreen zoom state for Custom View mode (Option B: e.g., view an 8/16 custom view by 4s in HD)
+    private var customViewDisplayMode: GridMode? = null
     private var customViewZoomedSlot: CameraSlotRef? = null
 
     // Global playback preferences
@@ -76,9 +78,12 @@ class MainActivity : AppCompatActivity() {
     private val activeTiles = mutableListOf<CameraTileView>()
     private var infoClockText: TextView? = null
     private var infoDateText: TextView? = null
-    private var lastFocusedSlotIndex: Int = 0
+    private var lastFocusedTileIndex: Int = 0
     private var launchedFirstSetupAutomatically = false
-    private var checkedUpdatesThisSession = false
+
+    // Time-based auto-update monitor state (re-checks on resume & periodically while watching cameras)
+    private var lastSuccessfulUpdateCheckMs: Long = 0L
+    private var dismissedUpdateTag: String? = null
     private var availableUpdate: UpdateInfo? = null
 
     private val firstSetupLauncher = registerForActivityResult(
@@ -138,9 +143,10 @@ class MainActivity : AppCompatActivity() {
         activeSourceId = resolved.second
         if (sourceChanged) {
             currentPage = 0
+            customViewDisplayMode = null
             customViewZoomedSlot = null
             previousDvrGridMode = null
-            lastFocusedSlotIndex = 0
+            lastFocusedTileIndex = 0
         }
 
         currentDvrGridMode = appState.lastGridMode
@@ -152,16 +158,17 @@ class MainActivity : AppCompatActivity() {
 
         loadAllDvrTitlesAsync()
         rebuildGridAndStartStreams()
-        scheduleAutoUpdateCheckIfEnabled()
+        startAutoUpdateMonitorIfEnabled()
 
         val sourceLabel = currentSourceTitle()
-        showFloatingHint("$sourceLabel • OK: ampliar • Atrás / ▲: menú y cambio de DVR/Vista", 4000L)
+        showFloatingHint("$sourceLabel • OK: ampliar • Atrás / ▲: menú", 3800L)
     }
 
     override fun onStop() {
         super.onStop()
         stopAllTiles()
         clockJob?.cancel()
+        updateMonitorJob?.cancel()
     }
 
     override fun onDestroy() {
@@ -194,6 +201,11 @@ class MainActivity : AppCompatActivity() {
         } else {
             null
         }
+    }
+
+    private fun activeCustomViewGridMode(): GridMode {
+        val view = currentCustomView()
+        return customViewDisplayMode ?: view?.gridMode ?: GridMode.QUAD
     }
 
     private fun isSingleCameraFullscreen(): Boolean {
@@ -241,33 +253,28 @@ class MainActivity : AppCompatActivity() {
         }
 
         binding.btnGrid1.setOnClickListener {
-            previousDvrGridMode = null
-            val focusedCh = activeTiles.getOrNull(lastFocusedSlotIndex)?.channel ?: currentSingleChannel
-            switchDvrGridMode(GridMode.SINGLE, preferredChannel = focusedCh)
+            handleGridButtonSelected(GridMode.SINGLE)
             hideHud()
         }
         binding.btnGrid4.setOnClickListener {
-            previousDvrGridMode = null
-            switchDvrGridMode(GridMode.QUAD)
+            handleGridButtonSelected(GridMode.QUAD)
             hideHud()
         }
         binding.btnGrid8.setOnClickListener {
-            previousDvrGridMode = null
-            switchDvrGridMode(GridMode.EIGHT)
+            handleGridButtonSelected(GridMode.EIGHT)
             hideHud()
         }
         binding.btnGrid16.setOnClickListener {
-            previousDvrGridMode = null
-            switchDvrGridMode(GridMode.SIXTEEN)
+            handleGridButtonSelected(GridMode.SIXTEEN)
             hideHud()
         }
 
         binding.btnPrevPage.setOnClickListener {
-            navigatePreviousPageOrChannel()
+            navigatePreviousPageOrView()
             updateHudState()
         }
         binding.btnNextPage.setOnClickListener {
-            navigateNextPageOrChannel()
+            navigateNextPageOrView()
             updateHudState()
         }
 
@@ -338,8 +345,44 @@ class MainActivity : AppCompatActivity() {
     }
 
     /**
-     * TV-friendly quick switcher dialog for all DVRs and Custom Views.
+     * Handles clicking [1], [4], [8], or [16] in BOTH DVR mode and Custom View mode (Option B).
+     * In a Custom View of 8 or 16 cameras, picking [4] pages that exact Custom View by 4 in HD!
      */
+    private fun handleGridButtonSelected(newMode: GridMode) {
+        if (activeSourceType == ActiveSourceType.DVR) {
+            previousDvrGridMode = null
+            val focusedCh = activeTiles.getOrNull(lastFocusedTileIndex)?.channel ?: currentSingleChannel
+            switchDvrGridMode(newMode, preferredChannel = focusedCh)
+            return
+        }
+
+        val view = currentCustomView() ?: return
+        if (newMode == GridMode.SINGLE) {
+            val focusedTile = activeTiles.getOrNull(lastFocusedTileIndex)?.takeIf { it.isActiveCamera }
+                ?: activeTiles.firstOrNull { it.isActiveCamera }
+            if (focusedTile != null) {
+                customViewZoomedSlot = CameraSlotRef(dvrId = focusedTile.dvrId, channel = focusedTile.channel)
+                rebuildGridAndStartStreams()
+            } else {
+                val firstValid = view.normalizedSlots().firstOrNull { it != null && appState.findDvr(it.dvrId) != null }
+                if (firstValid != null) {
+                    customViewZoomedSlot = firstValid
+                    rebuildGridAndStartStreams()
+                }
+            }
+        } else {
+            customViewZoomedSlot = null
+            customViewDisplayMode = if (newMode == view.gridMode) null else newMode
+            val maxPage = (totalPagesForCustomView(view, newMode) - 1).coerceAtLeast(0)
+            currentPage = currentPage.coerceIn(0, maxPage)
+            lastFocusedTileIndex = 0
+            rebuildGridAndStartStreams()
+            val totalPages = totalPagesForCustomView(view, newMode)
+            val pageInfo = if (totalPages > 1) " (Pág ${currentPage + 1}/$totalPages • ◀ ▶ cambiar)" else ""
+            showFloatingHint("${view.name}: mostrando de a ${newMode.cameraCount}$pageInfo", 2800L)
+        }
+    }
+
     private fun showSourceSwitcherDialog() {
         val labels = mutableListOf<String>()
         val actions = mutableListOf<() -> Unit>()
@@ -351,10 +394,11 @@ class MainActivity : AppCompatActivity() {
             actions.add {
                 activeSourceType = ActiveSourceType.DVR
                 activeSourceId = dvr.id
+                customViewDisplayMode = null
                 customViewZoomedSlot = null
                 previousDvrGridMode = null
                 currentPage = 0
-                lastFocusedSlotIndex = 0
+                lastFocusedTileIndex = 0
                 repository.saveActiveSource(ActiveSourceType.DVR, dvr.id)
                 hideHud()
                 rebuildGridAndStartStreams()
@@ -367,15 +411,8 @@ class MainActivity : AppCompatActivity() {
             val mark = if (isCurrent) "✓ " else "   "
             labels.add("${mark}⊞ ${view.name}  (Vista ${view.gridMode.cameraCount} cám)")
             actions.add {
-                activeSourceType = ActiveSourceType.CUSTOM
-                activeSourceId = view.id
-                customViewZoomedSlot = null
-                previousDvrGridMode = null
-                lastFocusedSlotIndex = 0
-                repository.saveActiveSource(ActiveSourceType.CUSTOM, view.id)
+                selectCustomView(view, startPage = 0, showToast = true)
                 hideHud()
-                rebuildGridAndStartStreams()
-                showFloatingHint("Vista personalizada: ${view.name}", 2600L)
             }
         }
 
@@ -401,6 +438,28 @@ class MainActivity : AppCompatActivity() {
             .show()
     }
 
+    private fun selectCustomView(view: CustomView, startPage: Int, showToast: Boolean) {
+        activeSourceType = ActiveSourceType.CUSTOM
+        activeSourceId = view.id
+        customViewDisplayMode = null
+        customViewZoomedSlot = null
+        previousDvrGridMode = null
+        val maxPage = (totalPagesForCustomView(view, view.gridMode) - 1).coerceAtLeast(0)
+        currentPage = startPage.coerceIn(0, maxPage)
+        lastFocusedTileIndex = 0
+        repository.saveActiveSource(ActiveSourceType.CUSTOM, view.id)
+        rebuildGridAndStartStreams()
+        if (showToast) {
+            val idx = appState.customViews.indexOfFirst { it.id == view.id }
+            val counter = if (appState.customViews.size > 1 && idx >= 0) {
+                " (${idx + 1}/${appState.customViews.size})"
+            } else {
+                ""
+            }
+            showFloatingHint("Vista: ${view.name}$counter • ${view.gridMode.cameraCount} cám", 2600L)
+        }
+    }
+
     private fun wireHudFocusChain() {
         val visible = orderedHudButtons().filter { it.visibility == View.VISIBLE }
         if (visible.isEmpty()) return
@@ -414,18 +473,47 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun scheduleAutoUpdateCheckIfEnabled() {
-        if (checkedUpdatesThisSession || !appState.autoCheckUpdates) return
-        checkedUpdatesThisSession = true
-        updateCheckJob?.cancel()
-        updateCheckJob = uiScope.launch {
-            delay(3500L)
-            val result = AppUpdater.checkForUpdate(BuildConfig.VERSION_NAME)
-            val info = result.getOrNull() ?: return@launch
-            availableUpdate = info
-            updateHudState()
-            if (!isFinishing && !isDestroyed) {
-                UpdateDialogHelper.showUpdateAvailableDialog(this@MainActivity, uiScope, info)
+    /**
+     * Checks GitHub Releases automatically on startup/resume (if >= 15 min since last successful check)
+     * and periodically every 30 min while the TV stays open watching cameras.
+     * Retries quickly if a previous check failed (e.g., Wi-Fi still reconnecting after TV wake).
+     */
+    private fun startAutoUpdateMonitorIfEnabled() {
+        updateMonitorJob?.cancel()
+        if (!appState.autoCheckUpdates) return
+
+        updateMonitorJob = uiScope.launch {
+            while (isActive) {
+                val now = SystemClock.elapsedRealtime()
+                val elapsed = now - lastSuccessfulUpdateCheckMs
+                val needsCheckNow = (lastSuccessfulUpdateCheckMs == 0L) || (elapsed >= UPDATE_RESUME_INTERVAL_MS)
+
+                if (needsCheckNow) {
+                    delay(3500L)
+                    if (!isActive) break
+                    val result = AppUpdater.checkForUpdate(BuildConfig.VERSION_NAME)
+                    if (result.isSuccess) {
+                        lastSuccessfulUpdateCheckMs = SystemClock.elapsedRealtime()
+                        val info = result.getOrNull()
+                        availableUpdate = info
+                        updateHudState()
+                        if (info != null && dismissedUpdateTag != info.tagName && !isFinishing && !isDestroyed) {
+                            UpdateDialogHelper.showUpdateAvailableDialog(
+                                activity = this@MainActivity,
+                                scope = uiScope,
+                                info = info,
+                                onDismissLater = { dismissedUpdateTag = info.tagName }
+                            )
+                        }
+                        delay(UPDATE_PERIODIC_INTERVAL_MS)
+                    } else {
+                        // Network not ready yet (e.g. TV waking up) — retry in 60s
+                        delay(UPDATE_RETRY_ON_ERROR_MS)
+                    }
+                } else {
+                    val waitMs = (UPDATE_PERIODIC_INTERVAL_MS - elapsed).coerceAtLeast(60_000L)
+                    delay(waitMs)
+                }
             }
         }
     }
@@ -462,7 +550,7 @@ class MainActivity : AppCompatActivity() {
             ActiveSourceType.DVR -> currentDvrGridMode
             ActiveSourceType.CUSTOM -> {
                 if (customViewZoomedSlot != null) GridMode.SINGLE
-                else currentCustomView()?.gridMode ?: GridMode.QUAD
+                else activeCustomViewGridMode()
             }
         }
     }
@@ -497,12 +585,20 @@ class MainActivity : AppCompatActivity() {
         return ((dvr.totalChannels + mode.cameraCount - 1) / mode.cameraCount).coerceAtLeast(1)
     }
 
+    private fun totalPagesForCustomView(view: CustomView, displayMode: GridMode): Int {
+        if (displayMode == GridMode.SINGLE) {
+            return view.normalizedSlots().count { it != null && appState.findDvr(it.dvrId) != null }.coerceAtLeast(1)
+        }
+        val totalSlots = view.gridMode.cameraCount
+        return ((totalSlots + displayMode.cameraCount - 1) / displayMode.cameraCount).coerceAtLeast(1)
+    }
+
     private fun openFullscreenFromTile(tile: CameraTileView) {
         if (!tile.isActiveCamera) {
             showFloatingHint("Cuadro sin cámara asignada", 2200L)
             return
         }
-        lastFocusedSlotIndex = tile.slotIndex
+        lastFocusedTileIndex = tile.slotIndex
         if (activeSourceType == ActiveSourceType.DVR) {
             previousDvrGridMode = currentDvrGridMode
             currentDvrGridMode = GridMode.SINGLE
@@ -541,7 +637,6 @@ class MainActivity : AppCompatActivity() {
         val isSingle = mode == GridMode.SINGLE
         val showDvrPrefix = activeSourceType == ActiveSourceType.CUSTOM || appState.dvrs.size > 1
 
-        // Build list of slots to render
         val resolvedSlots: List<Pair<DvrDevice?, Int>> = when (activeSourceType) {
             ActiveSourceType.DVR -> {
                 val dvr = currentDvr()
@@ -565,8 +660,10 @@ class MainActivity : AppCompatActivity() {
                     listOf(dvr to zoomed.channel)
                 } else {
                     val view = currentCustomView()
-                    val slots = view?.normalizedSlots().orEmpty()
-                    slots.map { ref ->
+                    val allSlots = view?.normalizedSlots().orEmpty()
+                    val startIdx = currentPage * mode.cameraCount
+                    (0 until mode.cameraCount).map { offset ->
+                        val ref = allSlots.getOrNull(startIdx + offset)
                         if (ref == null) {
                             null to 0
                         } else {
@@ -582,7 +679,6 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        // Track stagger delay per DVR & global active stream index for Hybrid HW+SW allocation
         val perDvrCount = mutableMapOf<String, Int>()
         val isLargeGrid = (mode == GridMode.EIGHT || mode == GridMode.SIXTEEN)
         val staggerStepMs = if (isLargeGrid) 180L else 130L
@@ -608,7 +704,6 @@ class MainActivity : AppCompatActivity() {
                     setMargins(marginPx, marginPx, marginPx, marginPx)
                 }
 
-                // 9th cell in 8-camera (3x3) layout shows live clock & source summary
                 if (mode == GridMode.EIGHT && cellIndex == 8) {
                     val infoTile = LayoutInflater.from(this)
                         .inflate(R.layout.view_info_tile, rowLayout, false)
@@ -622,8 +717,8 @@ class MainActivity : AppCompatActivity() {
                     infoTile.setOnClickListener { showHud() }
                     infoTile.setOnKeyListener { _, keyCode, event ->
                         if (event.action == KeyEvent.ACTION_DOWN && keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
-                            if (hasMultiplePagesInGrid()) {
-                                navigateNextPageOrChannel()
+                            if (canNavigateHorizontalInGrid()) {
+                                navigateNextPageOrView()
                                 return@setOnKeyListener true
                             }
                         }
@@ -633,8 +728,8 @@ class MainActivity : AppCompatActivity() {
                     rowLayout.addView(infoTile)
                     startInfoClock()
                 } else {
-                    val slotIdx = cellIndex
-                    val (dvr, channelNum) = resolvedSlots.getOrNull(slotIdx) ?: (null to 0)
+                    val tileIdx = cellIndex
+                    val (dvr, channelNum) = resolvedSlots.getOrNull(tileIdx) ?: (null to 0)
                     val tile = CameraTileView(this).apply {
                         layoutParams = cellParams
                     }
@@ -644,7 +739,7 @@ class MainActivity : AppCompatActivity() {
 
                     tile.focusTarget.setOnFocusChangeListener { _, hasFocus ->
                         if (hasFocus) {
-                            lastFocusedSlotIndex = slotIdx
+                            lastFocusedTileIndex = tileIdx
                         }
                     }
 
@@ -668,19 +763,19 @@ class MainActivity : AppCompatActivity() {
                             }
                             KeyEvent.KEYCODE_DPAD_LEFT -> {
                                 if (isSingle) {
-                                    navigatePreviousPageOrChannel()
+                                    navigatePreviousPageOrView()
                                     return@setOnTileKeyListener true
-                                } else if (colIndex == 0 && hasMultiplePagesInGrid()) {
-                                    navigatePreviousPageOrChannel()
+                                } else if (colIndex == 0 && canNavigateHorizontalInGrid()) {
+                                    navigatePreviousPageOrView()
                                     return@setOnTileKeyListener true
                                 }
                             }
                             KeyEvent.KEYCODE_DPAD_RIGHT -> {
                                 if (isSingle) {
-                                    navigateNextPageOrChannel()
+                                    navigateNextPageOrView()
                                     return@setOnTileKeyListener true
-                                } else if (colIndex == cols - 1 && hasMultiplePagesInGrid()) {
-                                    navigateNextPageOrChannel()
+                                } else if (colIndex == cols - 1 && canNavigateHorizontalInGrid()) {
+                                    navigateNextPageOrView()
                                     return@setOnTileKeyListener true
                                 }
                             }
@@ -702,7 +797,7 @@ class MainActivity : AppCompatActivity() {
                         val title = ChannelTitlesCache.get(dvr.id, channelNum)
 
                         tile.startStream(
-                            slotIdx = slotIdx,
+                            slotIdx = tileIdx,
                             dvr = dvr,
                             channelNumber = channelNum,
                             labelPrefix = prefix,
@@ -720,7 +815,7 @@ class MainActivity : AppCompatActivity() {
                         } else {
                             getString(R.string.status_inactive_channel)
                         }
-                        tile.showInactive(slotIdx, channelNum, msg)
+                        tile.showInactive(tileIdx, channelNum, msg)
                     }
                 }
                 cellIndex++
@@ -741,16 +836,29 @@ class MainActivity : AppCompatActivity() {
                 "${dvr.name} (${dvr.host})$suffix"
             }
             ActiveSourceType.CUSTOM -> {
-                val view = currentCustomView()
-                "Vista: ${view?.name ?: "Personalizada"}"
+                val view = currentCustomView() ?: return "Vista"
+                val pages = totalPagesForCustomView(view, activeCustomViewGridMode())
+                val suffix = if (pages > 1) " • Pág ${currentPage + 1}/$pages" else ""
+                "Vista: ${view.name}$suffix"
             }
         }
     }
 
-    private fun hasMultiplePagesInGrid(): Boolean {
-        if (activeSourceType != ActiveSourceType.DVR) return false
-        val dvr = currentDvr() ?: return false
-        return totalPagesForDvr(dvr, currentDvrGridMode) > 1
+    /**
+     * True when pressing Left/Right at grid edges (or HUD ◀/▶) should flip pages OR switch Custom Views.
+     */
+    private fun canNavigateHorizontalInGrid(): Boolean {
+        return when (activeSourceType) {
+            ActiveSourceType.DVR -> {
+                val dvr = currentDvr() ?: return false
+                totalPagesForDvr(dvr, currentDvrGridMode) > 1
+            }
+            ActiveSourceType.CUSTOM -> {
+                val view = currentCustomView() ?: return false
+                val totalPages = totalPagesForCustomView(view, activeCustomViewGridMode())
+                totalPages > 1 || appState.customViews.size > 1
+            }
+        }
     }
 
     private fun startInfoClock() {
@@ -774,7 +882,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun restoreFocusToGrid() {
         if (binding.hudBar.visibility == View.VISIBLE) return
-        val target = activeTiles.getOrNull(lastFocusedSlotIndex) ?: activeTiles.firstOrNull()
+        val target = activeTiles.getOrNull(lastFocusedTileIndex) ?: activeTiles.firstOrNull()
         target?.post { target.requestTileFocus() }
     }
 
@@ -789,15 +897,11 @@ class MainActivity : AppCompatActivity() {
         updateHudState()
         binding.hudBar.visibility = View.VISIBLE
 
-        val focusButton = if (activeSourceType == ActiveSourceType.CUSTOM) {
-            binding.btnSource
-        } else {
-            when (currentDvrGridMode) {
-                GridMode.SINGLE -> binding.btnGrid1
-                GridMode.QUAD -> binding.btnGrid4
-                GridMode.EIGHT -> binding.btnGrid8
-                GridMode.SIXTEEN -> binding.btnGrid16
-            }
+        val focusButton = when (effectiveGridMode()) {
+            GridMode.SINGLE -> binding.btnGrid1
+            GridMode.QUAD -> binding.btnGrid4
+            GridMode.EIGHT -> binding.btnGrid8
+            GridMode.SIXTEEN -> binding.btnGrid16
         }
         focusButton.post { focusButton.requestFocus() }
     }
@@ -811,8 +915,8 @@ class MainActivity : AppCompatActivity() {
     private fun updateHudState() {
         val isCustom = activeSourceType == ActiveSourceType.CUSTOM
         val isSingle = isSingleCameraFullscreen()
+        val activeMode = effectiveGridMode()
 
-        // Source switcher button label
         binding.btnSource.text = if (isCustom) {
             "⊞ ${currentSourceTitle()} ▾"
         } else {
@@ -820,35 +924,30 @@ class MainActivity : AppCompatActivity() {
         }
         binding.btnSource.isSelected = true
 
-        // Edit button shown only in Custom View mode
+        // Edit icon button shown only in Custom View mode
         binding.btnEditCustomView.visibility = if (isCustom) View.VISIBLE else View.GONE
 
-        // Grid 1/4/8/16 buttons shown only in DVR mode
-        val dvrGridVis = if (isCustom) View.GONE else View.VISIBLE
-        binding.btnGrid1.visibility = dvrGridVis
-        binding.btnGrid4.visibility = dvrGridVis
-        binding.btnGrid8.visibility = dvrGridVis
-        binding.btnGrid16.visibility = dvrGridVis
+        // Layout buttons [1] [4] [8] [16] ALWAYS visible (in BOTH DVR mode and Custom Views!)
+        binding.btnGrid1.visibility = View.VISIBLE
+        binding.btnGrid4.visibility = View.VISIBLE
+        binding.btnGrid8.visibility = View.VISIBLE
+        binding.btnGrid16.visibility = View.VISIBLE
 
-        if (!isCustom) {
-            binding.btnGrid1.isSelected = currentDvrGridMode == GridMode.SINGLE
-            binding.btnGrid4.isSelected = currentDvrGridMode == GridMode.QUAD
-            binding.btnGrid8.isSelected = currentDvrGridMode == GridMode.EIGHT
-            binding.btnGrid16.isSelected = currentDvrGridMode == GridMode.SIXTEEN
-        }
+        binding.btnGrid1.isSelected = activeMode == GridMode.SINGLE
+        binding.btnGrid4.isSelected = activeMode == GridMode.QUAD
+        binding.btnGrid8.isSelected = activeMode == GridMode.EIGHT
+        binding.btnGrid16.isSelected = activeMode == GridMode.SIXTEEN
 
-        // Prev / Next arrows shown when in fullscreen OR when DVR grid has >1 page
-        val showPaging = isSingle || hasMultiplePagesInGrid()
-        binding.btnPrevPage.visibility = if (showPaging) View.VISIBLE else View.GONE
-        binding.btnNextPage.visibility = if (showPaging) View.VISIBLE else View.GONE
+        // Prev / Next arrows shown when in fullscreen OR when paging/carousel is available
+        val showNav = isSingle || canNavigateHorizontalInGrid()
+        binding.btnPrevPage.visibility = if (showNav) View.VISIBLE else View.GONE
+        binding.btnNextPage.visibility = if (showNav) View.VISIBLE else View.GONE
 
-        // Aspect ratio toggle
         binding.btnAspect.text = getString(
             if (fillScreen) R.string.hud_aspect_fill else R.string.hud_aspect_original
         )
         binding.btnAspect.isSelected = fillScreen
 
-        // Quality toggle
         binding.btnQuality.text = when (qualityMode) {
             StreamQualityMode.AUTO -> getString(R.string.hud_quality_auto)
             StreamQualityMode.HD -> getString(R.string.hud_quality_hd)
@@ -856,14 +955,12 @@ class MainActivity : AppCompatActivity() {
         }
         binding.btnQuality.isSelected = qualityMode != StreamQualityMode.SD
 
-        // Audio toggle (fullscreen only)
         binding.btnAudio.visibility = if (isSingle) View.VISIBLE else View.GONE
         binding.btnAudio.text = getString(
             if (fullscreenAudioOn) R.string.hud_audio_on else R.string.hud_audio_off
         )
         binding.btnAudio.isSelected = fullscreenAudioOn
 
-        // Update badge
         val upd = availableUpdate
         if (upd != null) {
             binding.btnUpdate.visibility = View.VISIBLE
@@ -872,9 +969,7 @@ class MainActivity : AppCompatActivity() {
             binding.btnUpdate.visibility = View.GONE
         }
 
-        // Subtitle status line
         binding.tvHudSubtitle.text = buildHudSubtitle()
-
         wireHudFocusChain()
     }
 
@@ -900,27 +995,65 @@ class MainActivity : AppCompatActivity() {
                     val title = ChannelTitlesCache.get(zoomed.dvrId, zoomed.channel)?.let { " • $it" }.orEmpty()
                     "${view.name} • ${dvr?.name ?: "DVR"} CH ${zoomed.channel}$title"
                 } else {
-                    val validIds = appState.dvrs.map { it.id }.toSet()
-                    "Vista personalizada • ${view.name} (${view.activeCameraCount(validIds)}/${view.gridMode.cameraCount} cám)"
+                    val displayMode = activeCustomViewGridMode()
+                    val pages = totalPagesForCustomView(view, displayMode)
+                    val pageText = if (pages > 1) " • Pág ${currentPage + 1}/$pages" else ""
+                    val viewIdx = appState.customViews.indexOfFirst { it.id == view.id }
+                    val carouselText = if (appState.customViews.size > 1 && viewIdx >= 0) {
+                        " (${viewIdx + 1}/${appState.customViews.size})"
+                    } else {
+                        ""
+                    }
+                    "Vista ${view.name}$carouselText$pageText"
                 }
             }
         }
     }
 
-    private fun navigateNextPageOrChannel() {
+    /**
+     * Combined Option A + Option B navigation:
+     * - In fullscreen: cycles next camera.
+     * - In DVR grid: cycles next page.
+     * - In Custom View grid: advances to next page of current Custom View (e.g. 8-cam viewed by 4s);
+     *   when on the last page, glides seamlessly to the next Custom View if multiple exist!
+     */
+    private fun navigateNextPageOrView() {
         if (activeSourceType == ActiveSourceType.CUSTOM) {
-            val zoomed = customViewZoomedSlot ?: return
-            val validSlots = currentCustomView()?.normalizedSlots().orEmpty()
-                .filterNotNull()
-                .filter { appState.findDvr(it.dvrId) != null }
-            if (validSlots.size <= 1) return
-            val idx = validSlots.indexOfFirst { it == zoomed }.coerceAtLeast(0)
-            val next = validSlots[(idx + 1) % validSlots.size]
-            customViewZoomedSlot = next
-            rebuildGridAndStartStreams()
-            val dvr = appState.findDvr(next.dvrId)
-            val title = ChannelTitlesCache.get(next.dvrId, next.channel)?.let { " • $it" }.orEmpty()
-            showFloatingHint("${dvr?.name ?: "DVR"} CH ${next.channel}$title", 2000L)
+            val zoomed = customViewZoomedSlot
+            if (zoomed != null) {
+                val validSlots = currentCustomView()?.normalizedSlots().orEmpty()
+                    .filterNotNull()
+                    .filter { appState.findDvr(it.dvrId) != null }
+                if (validSlots.size <= 1) return
+                val idx = validSlots.indexOfFirst { it == zoomed }.coerceAtLeast(0)
+                val next = validSlots[(idx + 1) % validSlots.size]
+                customViewZoomedSlot = next
+                rebuildGridAndStartStreams()
+                val dvr = appState.findDvr(next.dvrId)
+                val title = ChannelTitlesCache.get(next.dvrId, next.channel)?.let { " • $it" }.orEmpty()
+                showFloatingHint("${dvr?.name ?: "DVR"} CH ${next.channel}$title", 2000L)
+                return
+            }
+
+            val view = currentCustomView() ?: return
+            val displayMode = activeCustomViewGridMode()
+            val totalPages = totalPagesForCustomView(view, displayMode)
+
+            if (currentPage + 1 < totalPages) {
+                currentPage++
+                lastFocusedTileIndex = 0
+                rebuildGridAndStartStreams()
+                showFloatingHint("${view.name} • Página ${currentPage + 1} de $totalPages", 2200L)
+            } else if (appState.customViews.size > 1) {
+                val currentIdx = appState.customViews.indexOfFirst { it.id == view.id }.coerceAtLeast(0)
+                val nextView = appState.customViews[(currentIdx + 1) % appState.customViews.size]
+                selectCustomView(nextView, startPage = 0, showToast = true)
+            } else if (totalPages > 1) {
+                currentPage = 0
+                lastFocusedTileIndex = 0
+                rebuildGridAndStartStreams()
+                showFloatingHint("${view.name} • Página 1 de $totalPages", 2200L)
+            }
             return
         }
 
@@ -935,26 +1068,50 @@ class MainActivity : AppCompatActivity() {
             val total = totalPagesForDvr(dvr, currentDvrGridMode)
             if (total > 1) {
                 currentPage = (currentPage + 1) % total
+                lastFocusedTileIndex = 0
                 rebuildGridAndStartStreams()
                 showFloatingHint("${dvr.name} • Página ${currentPage + 1} de $total", 2000L)
             }
         }
     }
 
-    private fun navigatePreviousPageOrChannel() {
+    private fun navigatePreviousPageOrView() {
         if (activeSourceType == ActiveSourceType.CUSTOM) {
-            val zoomed = customViewZoomedSlot ?: return
-            val validSlots = currentCustomView()?.normalizedSlots().orEmpty()
-                .filterNotNull()
-                .filter { appState.findDvr(it.dvrId) != null }
-            if (validSlots.size <= 1) return
-            val idx = validSlots.indexOfFirst { it == zoomed }.coerceAtLeast(0)
-            val prev = validSlots[(idx - 1 + validSlots.size) % validSlots.size]
-            customViewZoomedSlot = prev
-            rebuildGridAndStartStreams()
-            val dvr = appState.findDvr(prev.dvrId)
-            val title = ChannelTitlesCache.get(prev.dvrId, prev.channel)?.let { " • $it" }.orEmpty()
-            showFloatingHint("${dvr?.name ?: "DVR"} CH ${prev.channel}$title", 2000L)
+            val zoomed = customViewZoomedSlot
+            if (zoomed != null) {
+                val validSlots = currentCustomView()?.normalizedSlots().orEmpty()
+                    .filterNotNull()
+                    .filter { appState.findDvr(it.dvrId) != null }
+                if (validSlots.size <= 1) return
+                val idx = validSlots.indexOfFirst { it == zoomed }.coerceAtLeast(0)
+                val prev = validSlots[(idx - 1 + validSlots.size) % validSlots.size]
+                customViewZoomedSlot = prev
+                rebuildGridAndStartStreams()
+                val dvr = appState.findDvr(prev.dvrId)
+                val title = ChannelTitlesCache.get(prev.dvrId, prev.channel)?.let { " • $it" }.orEmpty()
+                showFloatingHint("${dvr?.name ?: "DVR"} CH ${prev.channel}$title", 2000L)
+                return
+            }
+
+            val view = currentCustomView() ?: return
+            val displayMode = activeCustomViewGridMode()
+            val totalPages = totalPagesForCustomView(view, displayMode)
+
+            if (currentPage > 0) {
+                currentPage--
+                lastFocusedTileIndex = 0
+                rebuildGridAndStartStreams()
+                showFloatingHint("${view.name} • Página ${currentPage + 1} de $totalPages", 2200L)
+            } else if (appState.customViews.size > 1) {
+                val currentIdx = appState.customViews.indexOfFirst { it.id == view.id }.coerceAtLeast(0)
+                val prevView = appState.customViews[(currentIdx - 1 + appState.customViews.size) % appState.customViews.size]
+                selectCustomView(prevView, startPage = 0, showToast = true)
+            } else if (totalPages > 1) {
+                currentPage = totalPages - 1
+                lastFocusedTileIndex = 0
+                rebuildGridAndStartStreams()
+                showFloatingHint("${view.name} • Página ${currentPage + 1} de $totalPages", 2200L)
+            }
             return
         }
 
@@ -969,6 +1126,7 @@ class MainActivity : AppCompatActivity() {
             val total = totalPagesForDvr(dvr, currentDvrGridMode)
             if (total > 1) {
                 currentPage = if (currentPage <= 0) total - 1 else currentPage - 1
+                lastFocusedTileIndex = 0
                 rebuildGridAndStartStreams()
                 showFloatingHint("${dvr.name} • Página ${currentPage + 1} de $total", 2000L)
             }
@@ -1018,12 +1176,12 @@ class MainActivity : AppCompatActivity() {
             }
             KeyEvent.KEYCODE_CHANNEL_UP,
             KeyEvent.KEYCODE_PAGE_UP -> {
-                navigateNextPageOrChannel()
+                navigateNextPageOrView()
                 return true
             }
             KeyEvent.KEYCODE_CHANNEL_DOWN,
             KeyEvent.KEYCODE_PAGE_DOWN -> {
-                navigatePreviousPageOrChannel()
+                navigatePreviousPageOrView()
                 return true
             }
             in KeyEvent.KEYCODE_1..KeyEvent.KEYCODE_9 -> {
@@ -1051,5 +1209,11 @@ class MainActivity : AppCompatActivity() {
             }
         }
         return super.onKeyDown(keyCode, event)
+    }
+
+    companion object {
+        private const val UPDATE_RESUME_INTERVAL_MS = 15 * 60 * 1000L
+        private const val UPDATE_PERIODIC_INTERVAL_MS = 30 * 60 * 1000L
+        private const val UPDATE_RETRY_ON_ERROR_MS = 60 * 1000L
     }
 }
