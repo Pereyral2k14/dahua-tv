@@ -1,28 +1,29 @@
 package com.dahuatv.viewer.data
 
 import android.net.Uri
-import com.dahuatv.viewer.ui.GridMode
+import java.util.UUID
 
-data class DvrConfig(
+data class DvrDevice(
+    val id: String = UUID.randomUUID().toString(),
+    val name: String = "DVR 1",
     val host: String = "",
     val rtspPort: Int = 554,
     val httpPort: Int = 80,
     val username: String = "admin",
     val password: String = "",
     val totalChannels: Int = 8,
-    val defaultGrid: GridMode = GridMode.QUAD,
-    val audioInFullscreen: Boolean = true,
-    val qualityMode: StreamQualityMode = StreamQualityMode.AUTO,
-    val fillScreen: Boolean = true,
-    val useTcp: Boolean = true,
-    val autoCheckUpdates: Boolean = true
+    val useTcp: Boolean = true
 ) {
     val isConfigured: Boolean
         get() = host.isNotBlank() && username.isNotBlank()
 
+    fun shortTag(indexOneBased: Int): String {
+        val trimmed = name.trim()
+        return if (trimmed.length <= 6 && trimmed.isNotBlank()) trimmed else "D$indexOneBased"
+    }
+
     /**
      * Builds the native Dahua XVR / NVR RTSP URL.
-     * Compatible with DH-XVR5108H-I2 (Safe Baseline V2.1 / Firmware V4.x) and standard Dahua recorders.
      * subtype: 0 = Main Stream (HD), 1 = Sub Stream (SD / fluid multi-view)
      */
     fun buildRtspUrl(channel: Int, mainStream: Boolean): String {

@@ -10,7 +10,7 @@ import android.view.View
 import android.widget.FrameLayout
 import androidx.core.content.ContextCompat
 import com.dahuatv.viewer.R
-import com.dahuatv.viewer.data.DvrConfig
+import com.dahuatv.viewer.data.DvrDevice
 import com.dahuatv.viewer.databinding.ViewCameraTileBinding
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -38,14 +38,22 @@ class CameraTileView @JvmOverloads constructor(
     private var watchdogJob: Job? = null
 
     private var mediaPlayer: MediaPlayer? = null
-    private var currentConfig: DvrConfig? = null
+    private var currentDvr: DvrDevice? = null
+    private var currentLabelPrefix: String? = null
+    private var currentTitle: String? = null
     private var currentMainStream: Boolean = false
     private var currentAudioEnabled: Boolean = false
     private var currentFillScreen: Boolean = true
     private var retryAttempt: Int = 0
     private var isPlayingVideo: Boolean = false
 
+    var dvrId: String = ""
+        private set
     var channel: Int = 1
+        private set
+    var slotIndex: Int = 0
+        private set
+    var isActiveCamera: Boolean = false
         private set
 
     val focusTarget: View
@@ -64,8 +72,8 @@ class CameraTileView @JvmOverloads constructor(
         }
     }
 
-    fun setOnTileClickListener(listener: (Int) -> Unit) {
-        binding.tileRoot.setOnClickListener { listener(channel) }
+    fun setOnTileClickListener(listener: (CameraTileView) -> Unit) {
+        binding.tileRoot.setOnClickListener { listener(this) }
     }
 
     fun setOnTileKeyListener(listener: (View, Int, KeyEvent) -> Boolean) {
@@ -76,31 +84,38 @@ class CameraTileView @JvmOverloads constructor(
 
     fun requestTileFocus(): Boolean = binding.tileRoot.requestFocus()
 
-    fun updateLabel(channelNumber: Int, title: String?, mainStream: Boolean) {
+    fun updateLabel(labelPrefix: String?, channelNumber: Int, title: String?, mainStream: Boolean) {
         channel = channelNumber
-        val label = if (!title.isNullOrBlank()) {
-            "CH $channelNumber • $title"
+        currentLabelPrefix = labelPrefix
+        currentTitle = title
+        val base = if (!labelPrefix.isNullOrBlank()) {
+            "$labelPrefix·CH $channelNumber"
         } else {
             "CH $channelNumber"
         }
-        binding.tvChannelLabel.text = label
+        binding.tvChannelLabel.text = if (!title.isNullOrBlank()) "$base • $title" else base
         binding.tvStreamBadge.text = if (mainStream) "HD" else "SD"
     }
 
-    fun showInactive(channelNumber: Int) {
+    fun showInactive(slotIdx: Int, channelNumber: Int, message: String = context.getString(R.string.status_inactive_channel)) {
         stopAndRelease(keepUi = true)
+        slotIndex = slotIdx
+        dvrId = ""
         channel = channelNumber
-        binding.tvChannelLabel.text = "CH $channelNumber"
+        isActiveCamera = false
+        binding.tvChannelLabel.text = if (channelNumber > 0) "CH $channelNumber" else "Pos ${slotIdx + 1}"
         binding.tvStreamBadge.visibility = View.GONE
         binding.progressBar.visibility = View.GONE
-        binding.tvStatusMessage.text = context.getString(R.string.status_inactive_channel)
+        binding.tvStatusMessage.text = message
         binding.statusOverlay.visibility = View.VISIBLE
         setStatusDotColor(R.color.text_muted)
     }
 
     fun startStream(
-        config: DvrConfig,
+        slotIdx: Int,
+        dvr: DvrDevice,
         channelNumber: Int,
+        labelPrefix: String?,
         title: String?,
         mainStream: Boolean,
         audioEnabled: Boolean,
@@ -110,8 +125,13 @@ class CameraTileView @JvmOverloads constructor(
         stopAndRelease(keepUi = true)
         ensureScope()
 
+        slotIndex = slotIdx
+        dvrId = dvr.id
         channel = channelNumber
-        currentConfig = config
+        isActiveCamera = true
+        currentDvr = dvr
+        currentLabelPrefix = labelPrefix
+        currentTitle = title
         currentMainStream = mainStream
         currentAudioEnabled = audioEnabled
         currentFillScreen = fillScreen
@@ -119,7 +139,7 @@ class CameraTileView @JvmOverloads constructor(
         isPlayingVideo = false
 
         binding.tvStreamBadge.visibility = View.VISIBLE
-        updateLabel(channelNumber, title, mainStream)
+        updateLabel(labelPrefix, channelNumber, title, mainStream)
         showConnectingState(context.getString(R.string.status_connecting))
 
         startJob = tileScope.launch {
@@ -127,32 +147,25 @@ class CameraTileView @JvmOverloads constructor(
                 delay(startDelayMs)
             }
             if (!isActive) return@launch
-            launchPlayer(config, channelNumber, mainStream, audioEnabled)
+            launchPlayer(dvr, channelNumber, mainStream, audioEnabled)
         }
     }
 
-    /**
-     * Switches between Full 16:9 Fill (fixes Dahua anamorphic 4:3 sub-stream) and Original aspect ratio
-     * immediately without disconnecting or restarting the stream.
-     */
     fun setFillScreen(fill: Boolean) {
         currentFillScreen = fill
         applyVideoScaling(binding.textureView.width, binding.textureView.height)
     }
 
-    fun setAudioMuted(muted: Boolean) {
-        runCatching {
-            mediaPlayer?.volume = if (muted) 0 else 100
-        }
-    }
-
     fun reconnectNow() {
-        val cfg = currentConfig ?: return
+        val dvr = currentDvr ?: return
+        if (!isActiveCamera) return
         retryAttempt = 0
         startStream(
-            config = cfg,
+            slotIdx = slotIndex,
+            dvr = dvr,
             channelNumber = channel,
-            title = binding.tvChannelLabel.text?.toString()?.substringAfter("• ", "")?.ifBlank { null },
+            labelPrefix = currentLabelPrefix,
+            title = currentTitle,
             mainStream = currentMainStream,
             audioEnabled = currentAudioEnabled,
             fillScreen = currentFillScreen,
@@ -161,7 +174,7 @@ class CameraTileView @JvmOverloads constructor(
     }
 
     private fun launchPlayer(
-        config: DvrConfig,
+        dvr: DvrDevice,
         channelNumber: Int,
         mainStream: Boolean,
         audioEnabled: Boolean
@@ -217,11 +230,10 @@ class CameraTileView @JvmOverloads constructor(
             }
         }
 
-        val url = config.buildRtspUrl(channel = channelNumber, mainStream = mainStream)
+        val url = dvr.buildRtspUrl(channel = channelNumber, mainStream = mainStream)
         val media = Media(libVlc, Uri.parse(url)).apply {
-            // Prefer MediaCodec HW decoding with automatic SW fallback when >4-6 streams run on TV boxes
             setHWDecoderEnabled(true, false)
-            if (config.useTcp) {
+            if (dvr.useTcp) {
                 addOption(":rtsp-tcp")
             }
             addOption(":network-caching=${if (mainStream) 450 else 350}")
@@ -237,7 +249,6 @@ class CameraTileView @JvmOverloads constructor(
         media.release()
         player.play()
 
-        // Watchdog: if stream stalls in Connecting > 14s, automatically retry
         watchdogJob?.cancel()
         watchdogJob = tileScope.launch {
             delay(14_000L)
@@ -248,7 +259,7 @@ class CameraTileView @JvmOverloads constructor(
     }
 
     private fun scheduleReconnect() {
-        val cfg = currentConfig ?: return
+        val dvr = currentDvr ?: return
         retryAttempt++
         val delaySeconds = when {
             retryAttempt <= 1 -> 4
@@ -267,7 +278,7 @@ class CameraTileView @JvmOverloads constructor(
             delay(delaySeconds * 1000L)
             if (!isActive) return@launch
             showConnectingState(context.getString(R.string.status_connecting))
-            launchPlayer(cfg, channel, currentMainStream, currentAudioEnabled)
+            launchPlayer(dvr, channel, currentMainStream, currentAudioEnabled)
         }
     }
 
@@ -290,7 +301,6 @@ class CameraTileView @JvmOverloads constructor(
             if (player.vlcVout.areViewsAttached()) {
                 player.vlcVout.setWindowSize(width, height)
             }
-            // In fill mode, match the exact tile aspect ratio (eliminates black bars on Dahua 704x480/576 sub-streams)
             player.aspectRatio = if (currentFillScreen) "$width:$height" else null
             player.scale = 0f
         }
@@ -310,7 +320,8 @@ class CameraTileView @JvmOverloads constructor(
         releaseMediaPlayerAsync(playerToRelease)
 
         if (!keepUi) {
-            currentConfig = null
+            currentDvr = null
+            isActiveCamera = false
         }
     }
 

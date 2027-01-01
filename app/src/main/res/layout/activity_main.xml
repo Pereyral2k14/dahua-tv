@@ -29,7 +29,7 @@
         android:paddingBottom="12dp"
         android:visibility="gone">
 
-        <!-- Row 1: Title, live DVR status & shortcut hint -->
+        <!-- Row 1: Title, live status & shortcut hint -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -74,65 +74,100 @@
             android:gravity="center_vertical"
             android:orientation="horizontal">
 
-            <!-- Layout buttons: 1, 4, 8, 16 -->
+            <!-- Quick Switcher: DVRs & Custom Views -->
+            <Button
+                android:id="@+id/btnSource"
+                android:layout_width="wrap_content"
+                android:layout_height="38dp"
+                android:layout_marginEnd="8dp"
+                android:background="@drawable/bg_hud_button"
+                android:ellipsize="end"
+                android:maxWidth="154dp"
+                android:minWidth="86dp"
+                android:paddingStart="10dp"
+                android:paddingEnd="10dp"
+                android:singleLine="true"
+                android:text="📺 DVR 1 ▾"
+                android:textAllCaps="false"
+                android:textColor="@color/hud_button_text"
+                android:textSize="12sp"
+                android:textStyle="bold" />
+
+            <!-- Edit current Custom View (shown only when viewing a Custom View) -->
+            <Button
+                android:id="@+id/btnEditCustomView"
+                android:layout_width="wrap_content"
+                android:layout_height="38dp"
+                android:layout_marginEnd="8dp"
+                android:background="@drawable/bg_hud_button"
+                android:minWidth="74dp"
+                android:paddingStart="10dp"
+                android:paddingEnd="10dp"
+                android:text="✎ Editar"
+                android:textAllCaps="false"
+                android:textColor="@color/hud_button_text"
+                android:textSize="12sp"
+                android:visibility="gone" />
+
+            <!-- Layout buttons: 1, 4, 8, 16 (shown when viewing a DVR) -->
             <Button
                 android:id="@+id/btnGrid1"
                 android:layout_width="wrap_content"
                 android:layout_height="38dp"
-                android:layout_marginEnd="5dp"
+                android:layout_marginEnd="4dp"
                 android:background="@drawable/bg_hud_button"
-                android:minWidth="44dp"
-                android:paddingStart="10dp"
-                android:paddingEnd="10dp"
+                android:minWidth="38dp"
+                android:paddingStart="8dp"
+                android:paddingEnd="8dp"
                 android:text="@string/hud_1_cam"
                 android:textAllCaps="false"
                 android:textColor="@color/hud_button_text"
-                android:textSize="13sp"
+                android:textSize="12sp"
                 android:textStyle="bold" />
 
             <Button
                 android:id="@+id/btnGrid4"
                 android:layout_width="wrap_content"
                 android:layout_height="38dp"
-                android:layout_marginEnd="5dp"
+                android:layout_marginEnd="4dp"
                 android:background="@drawable/bg_hud_button"
-                android:minWidth="44dp"
-                android:paddingStart="10dp"
-                android:paddingEnd="10dp"
+                android:minWidth="38dp"
+                android:paddingStart="8dp"
+                android:paddingEnd="8dp"
                 android:text="@string/hud_4_cam"
                 android:textAllCaps="false"
                 android:textColor="@color/hud_button_text"
-                android:textSize="13sp"
+                android:textSize="12sp"
                 android:textStyle="bold" />
 
             <Button
                 android:id="@+id/btnGrid8"
                 android:layout_width="wrap_content"
                 android:layout_height="38dp"
-                android:layout_marginEnd="5dp"
+                android:layout_marginEnd="4dp"
                 android:background="@drawable/bg_hud_button"
-                android:minWidth="44dp"
-                android:paddingStart="10dp"
-                android:paddingEnd="10dp"
+                android:minWidth="38dp"
+                android:paddingStart="8dp"
+                android:paddingEnd="8dp"
                 android:text="@string/hud_8_cam"
                 android:textAllCaps="false"
                 android:textColor="@color/hud_button_text"
-                android:textSize="13sp"
+                android:textSize="12sp"
                 android:textStyle="bold" />
 
             <Button
                 android:id="@+id/btnGrid16"
                 android:layout_width="wrap_content"
                 android:layout_height="38dp"
-                android:layout_marginEnd="12dp"
+                android:layout_marginEnd="8dp"
                 android:background="@drawable/bg_hud_button"
-                android:minWidth="46dp"
-                android:paddingStart="10dp"
-                android:paddingEnd="10dp"
+                android:minWidth="42dp"
+                android:paddingStart="8dp"
+                android:paddingEnd="8dp"
                 android:text="@string/hud_16_cam"
                 android:textAllCaps="false"
                 android:textColor="@color/hud_button_text"
-                android:textSize="13sp"
+                android:textSize="12sp"
                 android:textStyle="bold" />
 
             <!-- Page / Camera prev-next controls -->
@@ -140,91 +175,91 @@
                 android:id="@+id/btnPrevPage"
                 android:layout_width="wrap_content"
                 android:layout_height="38dp"
-                android:layout_marginEnd="5dp"
+                android:layout_marginEnd="4dp"
                 android:background="@drawable/bg_hud_button"
-                android:minWidth="44dp"
-                android:paddingStart="10dp"
-                android:paddingEnd="10dp"
+                android:minWidth="38dp"
+                android:paddingStart="8dp"
+                android:paddingEnd="8dp"
                 android:text="@string/hud_prev_page"
                 android:textAllCaps="false"
                 android:textColor="@color/hud_button_text"
-                android:textSize="13sp"
+                android:textSize="12sp"
                 android:textStyle="bold" />
 
             <Button
                 android:id="@+id/btnNextPage"
                 android:layout_width="wrap_content"
                 android:layout_height="38dp"
-                android:layout_marginEnd="12dp"
+                android:layout_marginEnd="8dp"
                 android:background="@drawable/bg_hud_button"
-                android:minWidth="44dp"
-                android:paddingStart="10dp"
-                android:paddingEnd="10dp"
+                android:minWidth="38dp"
+                android:paddingStart="8dp"
+                android:paddingEnd="8dp"
                 android:text="@string/hud_next_page"
                 android:textAllCaps="false"
                 android:textColor="@color/hud_button_text"
-                android:textSize="13sp"
+                android:textSize="12sp"
                 android:textStyle="bold" />
 
-            <!-- Quick Format (Full 16:9 vs Original) & Quality (Auto / HD / SD) toggles — always available -->
+            <!-- Quick Format (Full 16:9 vs Original) & Quality (Auto / HD / SD) toggles -->
             <Button
                 android:id="@+id/btnAspect"
                 android:layout_width="wrap_content"
                 android:layout_height="38dp"
-                android:layout_marginEnd="5dp"
+                android:layout_marginEnd="4dp"
                 android:background="@drawable/bg_hud_button"
-                android:minWidth="92dp"
-                android:paddingStart="10dp"
-                android:paddingEnd="10dp"
+                android:minWidth="78dp"
+                android:paddingStart="8dp"
+                android:paddingEnd="8dp"
                 android:text="@string/hud_aspect_fill"
                 android:textAllCaps="false"
                 android:textColor="@color/hud_button_text"
-                android:textSize="12sp"
+                android:textSize="11sp"
                 android:textStyle="bold" />
 
             <Button
                 android:id="@+id/btnQuality"
                 android:layout_width="wrap_content"
                 android:layout_height="38dp"
-                android:layout_marginEnd="5dp"
+                android:layout_marginEnd="4dp"
                 android:background="@drawable/bg_hud_button"
-                android:minWidth="56dp"
-                android:paddingStart="10dp"
-                android:paddingEnd="10dp"
+                android:minWidth="48dp"
+                android:paddingStart="8dp"
+                android:paddingEnd="8dp"
                 android:text="@string/hud_quality_auto"
                 android:textAllCaps="false"
                 android:textColor="@color/hud_button_text"
-                android:textSize="12sp"
+                android:textSize="11sp"
                 android:textStyle="bold" />
 
             <Button
                 android:id="@+id/btnAudio"
                 android:layout_width="wrap_content"
                 android:layout_height="38dp"
-                android:layout_marginEnd="5dp"
+                android:layout_marginEnd="4dp"
                 android:background="@drawable/bg_hud_button"
-                android:minWidth="44dp"
-                android:paddingStart="8dp"
-                android:paddingEnd="8dp"
+                android:minWidth="38dp"
+                android:paddingStart="6dp"
+                android:paddingEnd="6dp"
                 android:text="@string/hud_audio_on"
                 android:textAllCaps="false"
                 android:textColor="@color/hud_button_text"
-                android:textSize="13sp"
+                android:textSize="12sp"
                 android:visibility="gone" />
 
             <Button
                 android:id="@+id/btnUpdate"
                 android:layout_width="wrap_content"
                 android:layout_height="38dp"
-                android:layout_marginStart="6dp"
+                android:layout_marginStart="4dp"
                 android:background="@drawable/bg_primary_button"
-                android:minWidth="74dp"
-                android:paddingStart="10dp"
-                android:paddingEnd="10dp"
+                android:minWidth="68dp"
+                android:paddingStart="8dp"
+                android:paddingEnd="8dp"
                 android:text="⬆ Nueva"
                 android:textAllCaps="false"
                 android:textColor="@color/bg_canvas"
-                android:textSize="12sp"
+                android:textSize="11sp"
                 android:textStyle="bold"
                 android:visibility="gone" />
 
@@ -238,30 +273,30 @@
                 android:id="@+id/btnReconnect"
                 android:layout_width="wrap_content"
                 android:layout_height="38dp"
-                android:layout_marginEnd="5dp"
+                android:layout_marginEnd="4dp"
                 android:background="@drawable/bg_hud_button"
-                android:minWidth="44dp"
-                android:paddingStart="10dp"
-                android:paddingEnd="10dp"
+                android:minWidth="38dp"
+                android:paddingStart="8dp"
+                android:paddingEnd="8dp"
                 android:text="@string/hud_reconnect"
                 android:textAllCaps="false"
                 android:textColor="@color/hud_button_text"
-                android:textSize="15sp"
+                android:textSize="14sp"
                 android:textStyle="bold" />
 
             <Button
                 android:id="@+id/btnSettings"
                 android:layout_width="wrap_content"
                 android:layout_height="38dp"
-                android:layout_marginEnd="5dp"
+                android:layout_marginEnd="4dp"
                 android:background="@drawable/bg_hud_button"
-                android:minWidth="86dp"
-                android:paddingStart="10dp"
-                android:paddingEnd="10dp"
+                android:minWidth="80dp"
+                android:paddingStart="9dp"
+                android:paddingEnd="9dp"
                 android:text="@string/hud_settings"
                 android:textAllCaps="false"
                 android:textColor="@color/hud_button_text"
-                android:textSize="12sp"
+                android:textSize="11sp"
                 android:textStyle="bold" />
 
             <Button
@@ -269,13 +304,13 @@
                 android:layout_width="wrap_content"
                 android:layout_height="38dp"
                 android:background="@drawable/bg_hud_button"
-                android:minWidth="68dp"
-                android:paddingStart="10dp"
-                android:paddingEnd="10dp"
+                android:minWidth="62dp"
+                android:paddingStart="8dp"
+                android:paddingEnd="8dp"
                 android:text="@string/hud_exit"
                 android:textAllCaps="false"
                 android:textColor="@color/hud_button_text"
-                android:textSize="12sp"
+                android:textSize="11sp"
                 android:textStyle="bold" />
         </LinearLayout>
     </LinearLayout>

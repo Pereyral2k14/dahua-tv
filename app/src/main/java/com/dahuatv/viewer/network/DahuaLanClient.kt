@@ -1,6 +1,6 @@
 package com.dahuatv.viewer.network
 
-import com.dahuatv.viewer.data.DvrConfig
+import com.dahuatv.viewer.data.DvrDevice
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.BufferedReader
@@ -26,7 +26,7 @@ sealed class ConnectionTestResult {
  */
 object DahuaLanClient {
 
-    suspend fun testRtspConnection(config: DvrConfig): ConnectionTestResult =
+    suspend fun testRtspConnection(config: DvrDevice): ConnectionTestResult =
         withContext(Dispatchers.IO) {
             val host = config.host.trim()
             if (host.isBlank()) {
@@ -125,7 +125,7 @@ object DahuaLanClient {
      * Fetches channel titles configured in the Dahua DVR (e.g., "Entrada", "Patio").
      * Returns empty map silently if HTTP port is unreachable or disabled.
      */
-    suspend fun fetchChannelTitles(config: DvrConfig): Map<Int, String> =
+    suspend fun fetchChannelTitles(config: DvrDevice): Map<Int, String> =
         withContext(Dispatchers.IO) {
             if (!config.isConfigured) return@withContext emptyMap()
             val path = "/cgi-bin/configManager.cgi?action=getConfig&name=ChannelTitle"
