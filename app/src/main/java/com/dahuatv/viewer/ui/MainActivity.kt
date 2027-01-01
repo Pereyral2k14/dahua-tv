@@ -22,6 +22,7 @@ import com.dahuatv.viewer.data.CameraSlotRef
 import com.dahuatv.viewer.data.ChannelTitlesCache
 import com.dahuatv.viewer.data.ConfigRepository
 import com.dahuatv.viewer.data.CustomView
+import com.dahuatv.viewer.data.DecoderMode
 import com.dahuatv.viewer.data.DvrDevice
 import com.dahuatv.viewer.data.StreamQualityMode
 import com.dahuatv.viewer.databinding.ActivityMainBinding
@@ -69,6 +70,7 @@ class MainActivity : AppCompatActivity() {
     // Global playback preferences
     private var fullscreenAudioOn: Boolean = true
     private var qualityMode: StreamQualityMode = StreamQualityMode.AUTO
+    private var decoderMode: DecoderMode = DecoderMode.HYBRID
     private var fillScreen: Boolean = true
 
     private val activeTiles = mutableListOf<CameraTileView>()
@@ -145,6 +147,7 @@ class MainActivity : AppCompatActivity() {
         currentSingleChannel = appState.lastChannel
         fullscreenAudioOn = appState.audioInFullscreen
         qualityMode = appState.qualityMode
+        decoderMode = appState.decoderMode
         fillScreen = appState.fillScreen
 
         loadAllDvrTitlesAsync()
@@ -579,8 +582,11 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        // Track stagger delay per DVR so DVR 1 and DVR 2 connect cleanly in parallel
+        // Track stagger delay per DVR & global active stream index for Hybrid HW+SW allocation
         val perDvrCount = mutableMapOf<String, Int>()
+        val isLargeGrid = (mode == GridMode.EIGHT || mode == GridMode.SIXTEEN)
+        val staggerStepMs = if (isLargeGrid) 180L else 130L
+        var activeStreamIndex = 0
         var cellIndex = 0
 
         for (r in 0 until rows) {
@@ -689,7 +695,9 @@ class MainActivity : AppCompatActivity() {
                         val enableAudio = isSingle && fullscreenAudioOn
                         val dvrIdx = perDvrCount[dvr.id] ?: 0
                         perDvrCount[dvr.id] = dvrIdx + 1
-                        val staggerMs = dvrIdx * 130L
+                        val staggerMs = dvrIdx * staggerStepMs
+                        val useHw = decoderMode.useHardwareDecoder(mode, activeStreamIndex)
+                        activeStreamIndex++
                         val prefix = if (showDvrPrefix) dvr.shortTag(appState.dvrIndexOneBased(dvr.id)) else null
                         val title = ChannelTitlesCache.get(dvr.id, channelNum)
 
@@ -702,6 +710,8 @@ class MainActivity : AppCompatActivity() {
                             mainStream = useMain,
                             audioEnabled = enableAudio,
                             fillScreen = fillScreen,
+                            useHardwareDecoder = useHw,
+                            isLargeGrid = isLargeGrid,
                             startDelayMs = staggerMs
                         )
                     } else {

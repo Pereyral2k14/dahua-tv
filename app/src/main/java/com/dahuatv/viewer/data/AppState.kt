@@ -22,6 +22,7 @@ data class AppState(
     val lastChannel: Int = 1,
     val audioInFullscreen: Boolean = true,
     val qualityMode: StreamQualityMode = StreamQualityMode.AUTO,
+    val decoderMode: DecoderMode = DecoderMode.HYBRID,
     val fillScreen: Boolean = true,
     val autoCheckUpdates: Boolean = true
 ) {

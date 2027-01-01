@@ -9,6 +9,7 @@ import androidx.core.content.ContextCompat
 import com.dahuatv.viewer.BuildConfig
 import com.dahuatv.viewer.R
 import com.dahuatv.viewer.data.ConfigRepository
+import com.dahuatv.viewer.data.DecoderMode
 import com.dahuatv.viewer.data.StreamQualityMode
 import com.dahuatv.viewer.databinding.ActivitySettingsBinding
 import com.dahuatv.viewer.update.AppUpdater
@@ -29,6 +30,7 @@ class SettingsActivity : AppCompatActivity() {
 
     private var selectedFillScreen: Boolean = true
     private var selectedQualityMode: StreamQualityMode = StreamQualityMode.AUTO
+    private var selectedDecoderMode: DecoderMode = DecoderMode.HYBRID
 
     private val subScreenLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -53,12 +55,14 @@ class SettingsActivity : AppCompatActivity() {
         val state = repository.loadAppState()
         selectedFillScreen = state.fillScreen
         selectedQualityMode = state.qualityMode
+        selectedDecoderMode = state.decoderMode
         binding.cbAudioFullscreen.isChecked = state.audioInFullscreen
         binding.cbAutoUpdates.isChecked = state.autoCheckUpdates
 
         refreshCounts()
         updateAspectUi()
         updateQualityUi()
+        updateDecoderUi()
         setupListeners()
 
         binding.btnManageDvrs.requestFocus()
@@ -87,6 +91,10 @@ class SettingsActivity : AppCompatActivity() {
         binding.btnQualityHd.setOnClickListener { selectedQualityMode = StreamQualityMode.HD; updateQualityUi() }
         binding.btnQualitySd.setOnClickListener { selectedQualityMode = StreamQualityMode.SD; updateQualityUi() }
 
+        binding.btnDecHybrid.setOnClickListener { selectedDecoderMode = DecoderMode.HYBRID; updateDecoderUi() }
+        binding.btnDecSwMulti.setOnClickListener { selectedDecoderMode = DecoderMode.SOFTWARE_MULTI; updateDecoderUi() }
+        binding.btnDecSwAll.setOnClickListener { selectedDecoderMode = DecoderMode.SOFTWARE_ALL; updateDecoderUi() }
+
         binding.btnCheckUpdate.setOnClickListener { runManualUpdateCheck() }
         binding.btnSaveConnect.setOnClickListener {
             savePreferences()
@@ -106,10 +114,17 @@ class SettingsActivity : AppCompatActivity() {
         binding.btnQualitySd.isSelected = selectedQualityMode == StreamQualityMode.SD
     }
 
+    private fun updateDecoderUi() {
+        binding.btnDecHybrid.isSelected = selectedDecoderMode == DecoderMode.HYBRID
+        binding.btnDecSwMulti.isSelected = selectedDecoderMode == DecoderMode.SOFTWARE_MULTI
+        binding.btnDecSwAll.isSelected = selectedDecoderMode == DecoderMode.SOFTWARE_ALL
+    }
+
     private fun savePreferences() {
         repository.saveGlobalPreferences(
             fillScreen = selectedFillScreen,
             qualityMode = selectedQualityMode,
+            decoderMode = selectedDecoderMode,
             audioInFullscreen = binding.cbAudioFullscreen.isChecked,
             autoCheckUpdates = binding.cbAutoUpdates.isChecked
         )

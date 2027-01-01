@@ -4,7 +4,7 @@ import android.content.Context
 import org.videolan.libvlc.LibVLC
 
 /**
- * Shared LibVLC engine tuned for low-latency local LAN RTSP CCTV streams on Android TV / Google TV.
+ * Shared LibVLC engine tuned for smooth multi-stream local LAN RTSP playback on Android TV / Google TV.
  */
 object VlcEngine {
 
@@ -16,12 +16,12 @@ object VlcEngine {
             instance ?: LibVLC(
                 context.applicationContext,
                 arrayListOf(
-                    "--no-drop-late-frames",
-                    "--no-skip-frames",
+                    "--drop-late-frames",
+                    "--skip-frames",
                     "--rtsp-tcp",
-                    "--network-caching=400",
-                    "--live-caching=300",
-                    "--file-caching=300",
+                    "--network-caching=450",
+                    "--live-caching=350",
+                    "--file-caching=350",
                     "--avcodec-skiploopfilter=2",
                     "--avcodec-fast",
                     "--no-stats",

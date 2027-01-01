@@ -55,6 +55,7 @@ class ConfigRepository(context: Context) {
             lastChannel = lastChannel,
             audioInFullscreen = prefs.getBoolean(KEY_AUDIO_FULLSCREEN, true),
             qualityMode = qualityMode,
+            decoderMode = DecoderMode.fromName(prefs.getString(KEY_DECODER_MODE, DecoderMode.HYBRID.name)),
             fillScreen = prefs.getBoolean(KEY_FILL_SCREEN, true),
             autoCheckUpdates = prefs.getBoolean(KEY_AUTO_CHECK_UPDATES, true)
         )
@@ -162,12 +163,14 @@ class ConfigRepository(context: Context) {
     fun saveGlobalPreferences(
         fillScreen: Boolean,
         qualityMode: StreamQualityMode,
+        decoderMode: DecoderMode,
         audioInFullscreen: Boolean,
         autoCheckUpdates: Boolean
     ) {
         prefs.edit()
             .putBoolean(KEY_FILL_SCREEN, fillScreen)
             .putString(KEY_QUALITY_MODE, qualityMode.name)
+            .putString(KEY_DECODER_MODE, decoderMode.name)
             .putBoolean(KEY_AUDIO_FULLSCREEN, audioInFullscreen)
             .putBoolean(KEY_AUTO_CHECK_UPDATES, autoCheckUpdates)
             .apply()
@@ -321,6 +324,7 @@ class ConfigRepository(context: Context) {
         private const val KEY_AUDIO_FULLSCREEN = "audio_fullscreen"
         private const val KEY_MAIN_FULLSCREEN = "main_fullscreen"
         private const val KEY_QUALITY_MODE = "quality_mode"
+        private const val KEY_DECODER_MODE = "decoder_mode"
         private const val KEY_FILL_SCREEN = "fill_screen"
         private const val KEY_USE_TCP = "use_tcp"
         private const val KEY_AUTO_CHECK_UPDATES = "auto_check_updates"

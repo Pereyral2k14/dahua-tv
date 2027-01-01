@@ -36,7 +36,7 @@
     <string name="hud_aspect_fill">⛶ Completo</string>
     <string name="hud_aspect_original">⛶ Original</string>
     <string name="hud_quality_auto">Auto</string>
-    <string name="hud_quality_hd">HD</string>
+    <string name="hud_quality_hd">HD 1-4</string>
     <string name="hud_quality_sd">SD</string>
     <string name="hud_audio_on">🔊</string>
     <string name="hud_audio_off">🔇</string>

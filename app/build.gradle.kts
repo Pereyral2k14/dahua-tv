@@ -14,8 +14,8 @@ android {
         applicationId = "com.dahuatv.viewer"
         minSdk = 23
         targetSdk = 35
-        versionCode = 3
-        versionName = "1.2.0"
+        versionCode = 4
+        versionName = "1.3.0"
 
         // Support ARMv7 (32-bit TV boxes), ARM64 (modern Google TV / Android TV), and x86_64 (emulators)
         ndk {

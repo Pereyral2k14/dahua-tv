@@ -44,6 +44,8 @@ class CameraTileView @JvmOverloads constructor(
     private var currentMainStream: Boolean = false
     private var currentAudioEnabled: Boolean = false
     private var currentFillScreen: Boolean = true
+    private var currentUseHwDecoder: Boolean = true
+    private var currentIsLargeGrid: Boolean = false
     private var retryAttempt: Int = 0
     private var isPlayingVideo: Boolean = false
 
@@ -97,7 +99,11 @@ class CameraTileView @JvmOverloads constructor(
         binding.tvStreamBadge.text = if (mainStream) "HD" else "SD"
     }
 
-    fun showInactive(slotIdx: Int, channelNumber: Int, message: String = context.getString(R.string.status_inactive_channel)) {
+    fun showInactive(
+        slotIdx: Int,
+        channelNumber: Int,
+        message: String = context.getString(R.string.status_inactive_channel)
+    ) {
         stopAndRelease(keepUi = true)
         slotIndex = slotIdx
         dvrId = ""
@@ -120,6 +126,8 @@ class CameraTileView @JvmOverloads constructor(
         mainStream: Boolean,
         audioEnabled: Boolean,
         fillScreen: Boolean,
+        useHardwareDecoder: Boolean = true,
+        isLargeGrid: Boolean = false,
         startDelayMs: Long = 0L
     ) {
         stopAndRelease(keepUi = true)
@@ -135,6 +143,8 @@ class CameraTileView @JvmOverloads constructor(
         currentMainStream = mainStream
         currentAudioEnabled = audioEnabled
         currentFillScreen = fillScreen
+        currentUseHwDecoder = useHardwareDecoder
+        currentIsLargeGrid = isLargeGrid
         retryAttempt = 0
         isPlayingVideo = false
 
@@ -147,7 +157,7 @@ class CameraTileView @JvmOverloads constructor(
                 delay(startDelayMs)
             }
             if (!isActive) return@launch
-            launchPlayer(dvr, channelNumber, mainStream, audioEnabled)
+            launchPlayer(dvr, channelNumber, mainStream, audioEnabled, currentUseHwDecoder, isLargeGrid)
         }
     }
 
@@ -169,6 +179,8 @@ class CameraTileView @JvmOverloads constructor(
             mainStream = currentMainStream,
             audioEnabled = currentAudioEnabled,
             fillScreen = currentFillScreen,
+            useHardwareDecoder = currentUseHwDecoder,
+            isLargeGrid = currentIsLargeGrid,
             startDelayMs = 0L
         )
     }
@@ -177,7 +189,9 @@ class CameraTileView @JvmOverloads constructor(
         dvr: DvrDevice,
         channelNumber: Int,
         mainStream: Boolean,
-        audioEnabled: Boolean
+        audioEnabled: Boolean,
+        useHardwareDecoder: Boolean,
+        isLargeGrid: Boolean
     ) {
         releaseMediaPlayerAsync(mediaPlayer)
         mediaPlayer = null
@@ -232,12 +246,26 @@ class CameraTileView @JvmOverloads constructor(
 
         val url = dvr.buildRtspUrl(channel = channelNumber, mainStream = mainStream)
         val media = Media(libVlc, Uri.parse(url)).apply {
-            setHWDecoderEnabled(true, false)
+            if (useHardwareDecoder) {
+                setHWDecoderEnabled(true, false)
+            } else {
+                // Explicit CPU software decoding (avcodec) — avoids Android TV MediaCodec 4-instance ceiling
+                setHWDecoderEnabled(false, false)
+                addOption(":avcodec-threads=2")
+                addOption(":avcodec-skiploopfilter=4")
+                addOption(":avcodec-fast")
+            }
+
             if (dvr.useTcp) {
                 addOption(":rtsp-tcp")
             }
-            addOption(":network-caching=${if (mainStream) 450 else 350}")
-            addOption(":live-caching=300")
+            val netCache = when {
+                isLargeGrid -> 650
+                mainStream -> 450
+                else -> 400
+            }
+            addOption(":network-caching=$netCache")
+            addOption(":live-caching=${if (isLargeGrid) 400 else 300}")
             addOption(":clock-jitter=0")
             addOption(":clock-synchro=0")
             if (!audioEnabled) {
@@ -261,8 +289,14 @@ class CameraTileView @JvmOverloads constructor(
     private fun scheduleReconnect() {
         val dvr = currentDvr ?: return
         retryAttempt++
+
+        // Automatic fallback: if a hardware-decoded tile fails/stalls, switch it to software decoding on retry
+        if (currentUseHwDecoder) {
+            currentUseHwDecoder = false
+        }
+
         val delaySeconds = when {
-            retryAttempt <= 1 -> 4
+            retryAttempt <= 1 -> 3
             retryAttempt == 2 -> 6
             retryAttempt == 3 -> 10
             else -> 15
@@ -278,7 +312,7 @@ class CameraTileView @JvmOverloads constructor(
             delay(delaySeconds * 1000L)
             if (!isActive) return@launch
             showConnectingState(context.getString(R.string.status_connecting))
-            launchPlayer(dvr, channel, currentMainStream, currentAudioEnabled)
+            launchPlayer(dvr, channel, currentMainStream, currentAudioEnabled, currentUseHwDecoder, currentIsLargeGrid)
         }
     }
 
